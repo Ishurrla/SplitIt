@@ -266,6 +266,27 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
 - **Region.** Firestore `europe-west3` and Vercel `fra1`, both in Frankfurt, because each call makes several Firestore round trips. The old `REGION` constant only applied to Cloud Functions and is gone.
 - **Removed:** the preview-site mode (`build:site`, the notice, `VITE_README_URL`). The landing footer and Settings now say plainly what is emulator-only.
 
+### 35. Every /api call crashed on Vercel: an ES-module-only dependency, and pnpm skipping the fix
+
+- **Symptom.** The first live deploy answered every `/api` call with 500. The Vercel log showed `ERR_REQUIRE_ESM`: `jwks-rsa@4.1.0` (`src/utils.js`) calls `require('jose')`, and jose 6 is an ES module only. The chain, from `pnpm why`, is firebase-admin 14.5.1 → jwks-rsa 4.1.0 → jose 6.2.17.
+- **Why every local check passed.** Node 24 can `require()` an ES module, and Vercel's runtime doesn't allow it. Reproduced locally:
+  - assembled the function `vercel build` makes as Vercel deploys it (the `.func` files plus its `filePathMap` links, in a folder with no project `node_modules` above it);
+  - ran it with `node --no-experimental-require-module`, which gave the same error from the same file. With Node's defaults, the same folder passed all 16 checks.
+  - The lesson: "it ran on the same Node version" isn't enough when the runtime wrapper changes how modules load.
+- **Fix: a pnpm override, `firebase-admin>jwks-rsa: 3.2.2`** (in `pnpm-workspace.yaml`). jwks-rsa 3.2.2, the latest 3.x, uses jose 4.15, which still ships CommonJS. It has everything firebase-admin calls: `jwks({ jwksUri, cache, requestAgent })`, `getSigningKeys()`, `kid`, `getPublicKey()`.
+  - **Low risk for this app.** firebase-admin uses jwks-rsa only for App Check and phone-number verification, and the app uses neither. `verifyIdToken` checks tokens against Google's certificate URL. jwks-rsa loads with Auth regardless, which is why every call crashed.
+  - **Rejected:**
+    - forcing jose 4 under jwks-rsa 4, a combination its maintainers never shipped;
+    - downgrading firebase-admin, a much bigger change;
+    - pre-bundling the API's dependencies, more build machinery.
+  - **Downside:** firebase-admin asks for jwks-rsa `^4.0.1`, so the override must be revisited when firebase-admin changes. The guard test below fails if the problem comes back.
+- **A second trap: pnpm didn't apply the override.** `pnpm install` answered "Already up to date" and kept jwks-rsa 4. Its fast repeat-install check compares `package.json` files only, so it misses an override change, even with a changed lockfile and `--frozen-lockfile`.
+  - It happened in a worktree with stale `node_modules`, which is the situation of Vercel's cached `node_modules` too. So the fix would most likely have deployed without taking effect.
+  - `optimisticRepeatInstall: false` in `pnpm-workspace.yaml` makes every install check `node_modules` against the lockfile. The stale worktree then corrected itself in 1.4 s.
+- **Checked on the production path.** In a clean worktree of the commit, with stale `node_modules`, the frozen install switched to jwks-rsa 3.2.2 and `vercel build` traced `jwks-rsa@3.2.2` and `jose@4.15.9` into the function. The assembled function passed all 16 checks both with `--no-experimental-require-module` and with Node's defaults.
+- **Guard.** `server/lib/requireEsm.test.ts` (in `pnpm test`) loads `firebase-admin/app`, `auth`, `firestore` and `storage` in a Node process with `require()` of ES modules off. It fails with the old dependencies (`ERR_REQUIRE_ESM`) and passes with the override.
+- **Still untested here:** Vercel's own runtime wrapper. The flag reproduces its behaviour, but the live deploy is the real test.
+
 ## The three entries worth reading first
 
 1. **24, proving the transaction is what stops overpayment.** A test that passed with the safeguard removed proved nothing. Taking the transaction out and watching the race tests fail, after making the race real, is what proved it.
