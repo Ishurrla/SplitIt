@@ -11,3 +11,6 @@ interface ImportMetaEnv {
   /** true: offer receipt, cover and profile photo uploads (emulators only, src/lib/uploads.ts). */
   readonly VITE_STORAGE_UPLOADS?: string
 }
+
+/** Where the OCR files are served, for example "/ocr/7.0.0/" (vite.config.ts, ocrAssets). */
+declare const __OCR_BASE__: string

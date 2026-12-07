@@ -1,6 +1,6 @@
 # Plan: receipts (attach a photo, then scan to fill)
 
-Status: **Step A built** (decision log 36 and 37), waiting for review. Step B not started. Approved answers: 1 yes, 2 yes (no new dependency), 3 yes (one locked counter document), 4 yes (Edit can still add the photo), 5 yes for Step B only.
+Status: **Step A approved; Step B built** (decision log 38), English only, waiting for tests on real receipts. Approved answers: 1 yes, 2 yes (no new dependency), 3 yes (one locked counter document), 4 yes (Edit can still add the photo), 5 yes for Step B only.
 
 Source of truth for look, copy and interaction: [reference/splitit-receipts-reference.html](../reference/splitit-receipts-reference.html). The brief calls it `reference/splitit-receipts.html`; this is the only receipts prototype in the folder. I read the whole file and will click through every state in the browser during Step A. None of its JavaScript is ported.
 

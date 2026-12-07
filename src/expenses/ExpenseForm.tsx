@@ -12,7 +12,15 @@ import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Field, labelClass, selectClass } from '../ui/Field'
 import { MoneyInput } from './MoneyInput'
-import { ReceiptBox, type ReceiptValue } from './ReceiptBox'
+import {
+  ReceiptBox,
+  type ReceiptSuggestion,
+  type ReceiptTools,
+  type ReceiptValue,
+} from './ReceiptBox'
+
+/** The tag on a field the receipt scan filled in, until the person changes it. */
+const SUGGESTED = 'Suggested, check it'
 
 export interface FormMember {
   uid: string
@@ -51,6 +59,8 @@ interface ExpenseFormProps {
   serverError?: string | null
   onSubmit: (values: ExpenseFormValues) => void
   onCancel: () => void
+  /** Shrinking and reading receipt photos. Replaced in tests. */
+  receiptTools?: ReceiptTools
 }
 
 type Mode = 'equal' | 'custom'
@@ -81,6 +91,7 @@ export function ExpenseForm({
   serverError,
   onSubmit,
   onCancel,
+  receiptTools,
 }: ExpenseFormProps) {
   const paidById = useId()
   const splitLabelId = useId()
@@ -91,6 +102,9 @@ export function ExpenseForm({
   const [amountText, setAmountText] = useState(
     initial ? toAmountInput(initial.amountMinor, currency) : '',
   )
+  // Which fields hold a suggestion from the receipt scan (tagged until the person edits them).
+  const [suggestedTitle, setSuggestedTitle] = useState(false)
+  const [suggestedAmount, setSuggestedAmount] = useState(false)
   const [paidBy, setPaidBy] = useState(initial?.paidBy ?? me)
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(initial ? Object.keys(initial.splits) : order),
@@ -157,6 +171,21 @@ export function ExpenseForm({
     setMode(next)
   }
 
+  /**
+   * A suggestion from the receipt scan, as in the prototype: the amount is always filled in; the
+   * title only when the box is empty or still holds an earlier suggestion. Both get tagged.
+   */
+  function suggest({ title: suggestedName, amountMinor: suggestedMinor }: ReceiptSuggestion) {
+    if (suggestedName && (!title.trim() || suggestedTitle)) {
+      setTitle(suggestedName)
+      setSuggestedTitle(true)
+    }
+    if (suggestedMinor !== undefined) {
+      setAmountText(toAmountInput(suggestedMinor, currency))
+      setSuggestedAmount(true)
+    }
+  }
+
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
     if (shrinking) return
@@ -217,7 +246,9 @@ export function ExpenseForm({
         error={titleError}
         onChange={(e) => {
           setTitle(e.target.value)
+          setSuggestedTitle(false)
         }}
+        tag={suggestedTitle ? SUGGESTED : null}
       />
 
       <div className="grid grid-cols-2 gap-[18px] max-[540px]:grid-cols-1">
@@ -228,7 +259,9 @@ export function ExpenseForm({
           error={amountError}
           onChange={(text) => {
             setAmountText(text)
+            setSuggestedAmount(false)
           }}
+          tag={suggestedAmount ? SUGGESTED : null}
         />
         <div>
           <label htmlFor={paidById} className={labelClass}>
@@ -347,7 +380,10 @@ export function ExpenseForm({
         value={receipt}
         onChange={setReceipt}
         savedBytes={savedReceiptBytes}
+        currency={currency}
+        onSuggest={suggest}
         onBusyChange={setShrinking}
+        {...receiptTools}
       />
 
       <p role="alert" className="mt-2.5 min-h-[1.4em] text-[.9rem] text-red">

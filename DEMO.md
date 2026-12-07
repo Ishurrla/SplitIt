@@ -47,6 +47,7 @@ Open http://localhost:5173 and log in as Ada.
 - **Lekki weekend** shows the ledger, where everyone stands, and the settle-up plan.
 - **Live updates:** open the same group as Bayo in a second browser (or a private window). Add an expense in one window and watch it appear in the other.
 - **Receipts:** "Fuel and tolls" has a camera icon. Open it: the photo is read from Firestore only now, when you open it, and the viewer says "Stored with this expense · 45 KB". Then add an expense with a photo of your own: the box says how much the browser shrank it ("Shrunk from 3.2 MB to 180 KB"). Only the person who added an expense can replace or remove its photo, from Edit.
+- **Scan to fill:** with "Read the amount from the photo" ticked, the photo is read on your device and the title and amount are filled in, tagged "Suggested, check it". The first scan downloads the reader (about 6 MB, once). Try the photos in `scripts/fixtures/ocr/`.
 
 ## 3. Try to read a group you're not in
 

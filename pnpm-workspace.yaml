@@ -6,6 +6,8 @@ allowBuilds:
   protobufjs: false
   # Native binary download for the Vite/Tailwind toolchain.
   esbuild: true
+  # Only prints an Open Collective donation message after install.
+  tesseract.js: false
 # Always check node_modules against the lockfile. The fast "already up to date" shortcut looks
 # at package.json files only, so after an override change (below) it kept the old packages,
 # locally and in Vercel's cached node_modules (decision log 35).

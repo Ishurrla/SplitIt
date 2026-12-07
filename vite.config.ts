@@ -1,5 +1,8 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 
 // The signed-in screens load on first visit (src/app/router.tsx). The libraries every page needs
@@ -8,7 +11,8 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 // uploads, never downloads it. A group also takes the dependencies of what it matches, so this one
 // has the lowest priority: the shared Firebase code is claimed by the firebase group first.
 const storageSdk = /node_modules[\\/](@firebase[\\/]storage|firebase[\\/]storage)[\\/]/
-const firebaseSdk = /node_modules[\\/].pnpm[\\/](@firebase|firebase|idb|tslib)/
+// "idb@", not "idb": tesseract.js depends on idb-keyval, which must stay out of the eager file.
+const firebaseSdk = /node_modules[\\/].pnpm[\\/](@firebase|firebase|idb@|tslib)/
 
 const vendor = [
   // A Firestore dependency; on its own so neither file passes Vite's 500 kB warning.
@@ -65,8 +69,83 @@ function devApi(env: Record<string, string>): Plugin {
   }
 }
 
+/**
+ * Scan to fill (decision log 38) reads receipts in the browser with tesseract.js. Its worker, its
+ * WebAssembly engine and the English data are served from this app, never a CDN: in dev from
+ * node_modules, and copied into the build. The folder is named after the tesseract.js version, so
+ * the files can be cached for a year (vercel.json) and a new version gets new URLs.
+ *
+ * Two engine builds are offered (with and without SIMD); each browser downloads one. The
+ * manifest lists every file with its size, so the first scan can show download progress.
+ */
+function ocrFiles() {
+  const root = process.cwd()
+  const tesseractPkg = realpathSync(join(root, 'node_modules/tesseract.js/package.json'))
+  const version = (JSON.parse(readFileSync(tesseractPkg, 'utf8')) as { version: string }).version
+  const core = dirname(createRequire(tesseractPkg).resolve('tesseract.js-core/package.json'))
+  const files: Record<string, string> = {
+    'worker.min.js': join(dirname(tesseractPkg), 'dist/worker.min.js'),
+    'tesseract-core-simd-lstm.js': join(core, 'tesseract-core-simd-lstm.js'),
+    'tesseract-core-simd-lstm.wasm': join(core, 'tesseract-core-simd-lstm.wasm'),
+    'tesseract-core-lstm.js': join(core, 'tesseract-core-lstm.js'),
+    'tesseract-core-lstm.wasm': join(core, 'tesseract-core-lstm.wasm'),
+    // best_int: the accurate English model, 2.95 MB instead of 10.9 MB for the full one.
+    'eng.traineddata.gz': join(
+      root,
+      'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+    ),
+  }
+  const bytes = Object.fromEntries(
+    Object.entries(files).map(([name, path]) => [name, statSync(path).size]),
+  )
+  return {
+    base: `/ocr/${version}/`,
+    files,
+    manifest: JSON.stringify({ version, bytes }),
+  }
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  js: 'text/javascript',
+  wasm: 'application/wasm',
+  gz: 'application/gzip',
+  json: 'application/json',
+}
+
+function ocrAssets(): Plugin {
+  const ocr = ocrFiles()
+  return {
+    name: 'splitit-ocr-assets',
+    config: () => ({ define: { __OCR_BASE__: JSON.stringify(ocr.base) } }),
+    configureServer(server) {
+      server.middlewares.use(ocr.base, (req, res, next) => {
+        const name = (req.url ?? '').replace(/^\//, '').split('?')[0] ?? ''
+        const path = Object.hasOwn(ocr.files, name) ? ocr.files[name] : undefined
+        const body = name === 'manifest.json' ? ocr.manifest : path ? readFileSync(path) : null
+        if (body === null) {
+          next()
+          return
+        }
+        res.writeHead(200, {
+          'Content-Type': CONTENT_TYPES[name.split('.').pop() ?? ''] ?? 'application/octet-stream',
+          'Content-Length': String(Buffer.byteLength(body)),
+          'Cache-Control': 'no-cache',
+        })
+        res.end(body)
+      })
+    },
+    generateBundle() {
+      const folder = ocr.base.slice(1)
+      for (const [name, path] of Object.entries(ocr.files)) {
+        this.emitFile({ type: 'asset', fileName: `${folder}${name}`, source: readFileSync(path) })
+      }
+      this.emitFile({ type: 'asset', fileName: `${folder}manifest.json`, source: ocr.manifest })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), devApi(loadEnv(mode, process.cwd(), ''))],
+  plugins: [react(), tailwindcss(), ocrAssets(), devApi(loadEnv(mode, process.cwd(), ''))],
   build: {
     rolldownOptions: {
       output: { codeSplitting: { groups: vendor } },

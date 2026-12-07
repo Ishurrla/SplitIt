@@ -8,15 +8,26 @@ export const inputClass =
 /** A <select> drawn like the text fields, with the prototype's small chevron. */
 export const selectClass = `${inputClass} appearance-none bg-[linear-gradient(45deg,transparent_50%,var(--color-ink)_50%),linear-gradient(135deg,var(--color-ink)_50%,transparent_50%)] bg-[position:calc(100%-12px)_55%,calc(100%-7px)_55%] bg-[size:5px_5px] bg-no-repeat pr-6`
 
+/** A small yellow tag at the end of a label, like "Suggested, check it". */
+export function LabelTag({ children }: { children: string }) {
+  return (
+    <span className="rounded-[2px] bg-mark px-1.5 text-[.78rem] font-semibold tracking-normal text-ink">
+      {children}
+    </span>
+  )
+}
+
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
+  /** A tag shown at the end of the label (and read out with it), such as "Suggested, check it". */
+  tag?: string | null | undefined
   /** Shown under the input in red, and announced. */
   error?: string | null | undefined
   hint?: string | undefined
 }
 
 /** A labelled text input in the ledger style: a single pen line under the text. */
-export function Field({ label, error, hint, id, ...input }: FieldProps) {
+export function Field({ label, tag, error, hint, id, ...input }: FieldProps) {
   const autoId = useId()
   const inputId = id ?? autoId
   const hintId = `${inputId}-hint`
@@ -24,8 +35,14 @@ export function Field({ label, error, hint, id, ...input }: FieldProps) {
   const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ')
   return (
     <div>
-      <label htmlFor={inputId} className={labelClass}>
-        {label}
+      <label
+        htmlFor={inputId}
+        className={`${labelClass} flex items-baseline justify-between gap-3`}
+      >
+        <span>{label}</span>
+        {/* A real space, so the label is read as "Amount Suggested, check it". */}
+        {tag ? ' ' : null}
+        {tag ? <LabelTag>{tag}</LabelTag> : null}
       </label>
       <input
         id={inputId}

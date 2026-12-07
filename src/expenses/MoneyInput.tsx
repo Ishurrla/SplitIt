@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { CURRENCIES, parseAmount, type CurrencyCode, type ParsedAmount } from '../lib/money'
-import { labelClass } from '../ui/Field'
+import { LabelTag, labelClass } from '../ui/Field'
 
 interface MoneyInputProps {
   currency: CurrencyCode
@@ -10,6 +10,8 @@ interface MoneyInputProps {
   onChange: (text: string, parsed: ParsedAmount) => void
   /** Visible label; omit and pass `ariaLabel` for the small per-person boxes. */
   label?: string
+  /** A tag shown at the end of the label (and read out with it), such as "Suggested, check it". */
+  tag?: string | null | undefined
   ariaLabel?: string
   /** An empty box means 0 (custom split shares) instead of "Enter an amount". */
   allowZero?: boolean
@@ -29,6 +31,7 @@ export function MoneyInput({
   value,
   onChange,
   label,
+  tag,
   ariaLabel,
   allowZero = false,
   error,
@@ -46,8 +49,14 @@ export function MoneyInput({
   return (
     <div>
       {label ? (
-        <label htmlFor={inputId} className={labelClass}>
-          {label}
+        <label
+          htmlFor={inputId}
+          className={`${labelClass} flex items-baseline justify-between gap-3`}
+        >
+          <span>{label}</span>
+          {/* A real space, so the label is read as "Amount Suggested, check it". */}
+          {tag ? ' ' : null}
+          {tag ? <LabelTag>{tag}</LabelTag> : null}
         </label>
       ) : null}
       <div

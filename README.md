@@ -29,6 +29,7 @@ To run everything locally, including uploads, see [Setup](#setup-from-a-clean-wi
 - [How the security rules work](#how-the-security-rules-work)
 - [The API](#the-api)
 - [Receipts](#receipts)
+- [Scan to fill](#scan-to-fill)
 - [Settle-up](#settle-up)
 - [Realtime design](#realtime-design)
 - [The app, screen by screen](#the-app-screen-by-screen)
@@ -279,6 +280,47 @@ Each handler:
 
 **The Spark quota trade-off.** Firestore's free tier stores 1 GiB. Past that it refuses **every** write in the project, expenses and payments too, not just receipts. About 4,000 full-size receipts would fill it, and the per-group cap doesn't stop many groups each filling up. So the whole project keeps at most 2,000 receipts (about 500 MB), counted in one document, `meta/usage`, which every receipt change reads and updates inside its own transaction. No client can read or write that document. The cost of the single counter: receipt saves across the whole project go through one document, which Firestore handles at about one write a second, plenty here. Each view also costs one read (50,000 a day free) and about 250 KB of the 10 GiB a month of free outgoing data. Receipt counts drop when a receipt, its expense or its group is deleted.
 
+## Scan to fill
+
+When you add a receipt photo, SplitIt can read it and suggest the title and the amount. **It only suggests.** Both fields are tagged "Suggested, check it" until you change them, and nothing is saved until you press the button. "Read the amount from the photo" is ticked by default; untick it to just attach the photo, and use "Scan for the amount" later.
+
+**The photo is read on your device.** It is not sent anywhere for scanning. It is uploaded only when you save the expense, as the receipt itself (see [Receipts](#receipts)).
+
+**How it works.**
+
+- [tesseract.js](https://github.com/naptha/tesseract.js) 7 (Apache-2.0) with the English `4.0.0_best_int` model (MIT), loaded only when someone scans, never in the main bundle.
+- **All files are served by this app** from `/ocr/7.0.0/`, never a CDN: the worker, one WebAssembly engine (with or without SIMD, whichever the browser supports), and the English data. `vite.config.ts` copies them into the build; `vercel.json` caches them for a year, since the folder name changes with the version.
+- **The first scan downloads about 6 MB:**
+
+  | File                                      | Size                |
+  | ----------------------------------------- | ------------------- |
+  | `worker.min.js`                           | 111,307 bytes       |
+  | engine glue `tesseract-core-simd-lstm.js` | 89,271 bytes        |
+  | engine `tesseract-core-simd-lstm.wasm`    | 2,857,601 bytes     |
+  | English data `eng.traineddata.gz`         | 2,952,873 bytes     |
+  | **Total**                                 | **6,011,052 bytes** |
+
+  The box shows "Downloading the reader (about 6 MB, once)" with progress, then remembers (in `localStorage`) not to show it again.
+
+- **The photo is read at up to 2000 px**, from the original you picked, not the 250 KB copy that is stored: small print needs the resolution.
+- **Parsing** is in [src/lib/receiptText.ts](src/lib/receiptText.ts) and goes through `money.ts`, so naira comes out in kobo and yen in whole yen. It handles:
+  - thousands separators, a decimal comma, a trailing `.00` on yen;
+  - `NGN`, `N`, `₦` and `#` (how OCR often reads `₦`), `¥` and `JPY`;
+  - letters read as digits inside numbers (`17,63O.OO`), and "TOTAL" with its amount on the next line.
+- **Choosing the amount:**
+  - a line saying "total" (or "grand total", "amount due", "balance due") wins, never "sub-total";
+  - cash, card, tendered and change lines are never the total;
+  - when OCR loses the word "total", the receipt's arithmetic can still point at it (cash minus change, or sub-total plus tax);
+  - several plausible amounts bring up a picker with the most likely one marked;
+  - nothing plausible gives "Couldn't read this photo".
+- **The title** is the first line near the top that looks like a shop name: "SHOPRITE LEKKI" becomes "Shoprite Lekki".
+
+**What it can't do.**
+
+- **English only.** Japanese shop names won't be suggested; the amounts on yen receipts read fine.
+- **No accuracy figures for real receipts.** It has only been measured on 7 synthetic fixtures, drawn from the prototype's samples: [docs/ocr-fixtures.md](docs/ocr-fixtures.md), regenerated with `pnpm ocr:fixtures`. Faded thermal paper, crumpled receipts, handwriting and bad light will be worse than that, by an amount nobody has measured yet.
+- **Slow devices.** Reading takes a couple of seconds on a laptop, and longer on a slow phone.
+
 ## Settle-up
 
 Each group's balances are integers that add up to zero. The settle-up plan is worked out by the `settleUp` function; the browser only shows it. It is greedy: match whoever is owed the most with whoever owes the most, for the smaller of the two amounts, and repeat. Each payment clears at least one person, so n people need at most n − 1 payments. Ties are broken by uid, so everyone sees the same plan.
@@ -335,27 +377,29 @@ Payments can be partial. They are pooled per person, so the limit is "what you o
 
 ## Tests
 
-| Command           | What it proves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Needs                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `pnpm test`       | Unit and component tests: money parsing, formatting and equal splits, balance arithmetic (with a 500-step random check), settle-up, chart scale, search, image checks. Components in jsdom: the route guard, the money input and the expense form's split totals.                                                                                                                                                                                                                                                             | nothing                                                 |
-| `pnpm test:rules` | 141 checks on `firestore.rules` and `storage.rules` (see above)                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Java (starts Firestore and Storage emulators)           |
-| `pnpm test:api`   | Every API call over HTTP, through the app's own API client with real Auth-emulator ID tokens: profile, groups, invites, membership, expenses (balances rebuilt from raw expenses after every change), payments (overpaying refused even when payments race), `spendingByMonth`, receipts (refusals, JPEG checks, metadata stripping, caps, a race at the group cap, deletion with the expense and the group), Storage switched off, and the HTTP layer (methods, body size, bad, expired or other-project tokens, rate limit) | Java (starts the Auth, Firestore and Storage emulators) |
+| Command             | What it proves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Needs                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `pnpm test`         | Unit and component tests: money parsing, formatting and equal splits, balance arithmetic (with a 500-step random check), settle-up, chart scale, search, image checks. Components in jsdom: the route guard, the money input and the expense form's split totals.                                                                                                                                                                                                                                                             | nothing                                                 |
+| `pnpm test:rules`   | 141 checks on `firestore.rules` and `storage.rules` (see above)                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Java (starts Firestore and Storage emulators)           |
+| `pnpm test:api`     | Every API call over HTTP, through the app's own API client with real Auth-emulator ID tokens: profile, groups, invites, membership, expenses (balances rebuilt from raw expenses after every change), payments (overpaying refused even when payments race), `spendingByMonth`, receipts (refusals, JPEG checks, metadata stripping, caps, a race at the group cap, deletion with the expense and the group), Storage switched off, and the HTTP layer (methods, body size, bad, expired or other-project tokens, rate limit) | Java (starts the Auth, Firestore and Storage emulators) |
+| `pnpm ocr:fixtures` | Not a pass/fail test: real OCR on the synthetic fixture receipts in `scripts/fixtures/ocr`, with a table of what it read right and wrong, written to `docs/ocr-fixtures.md`                                                                                                                                                                                                                                                                                                                                                   | nothing (slow; not part of `pnpm test`)                 |
 
 The emulator suites start and stop their own emulators and print a pass/fail table. Stop `pnpm emulators` first, because the ports clash.
 
 ## Scripts
 
-| Command          | What it does                                                                                                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`       | Vite dev server                                                                                                                                                            |
-| `pnpm build`     | Typecheck and build the app to `dist/`. This is what Vercel runs; Vercel builds `api/[name].ts` itself.                                                                    |
-| `pnpm typecheck` | TypeScript for the app, `server/`, `api/` and tests                                                                                                                        |
-| `pnpm lint`      | ESLint (type-aware)                                                                                                                                                        |
-| `pnpm format`    | Prettier                                                                                                                                                                   |
-| `pnpm emulators` | Start the Auth, Firestore and Storage emulators and the Emulator UI                                                                                                        |
-| `pnpm seed`      | Wipe the emulators and create 3 people and 2 groups (NGN and JPY) through the real API. Needs `pnpm dev` running. Refuses anything but local `demo-` emulators.            |
-| `pnpm demo`      | Step-by-step DEMO.md for a screen recording. It seeds, opens each page and copies the DevTools snippet with this run's ids. Needs `pnpm emulators` and `pnpm dev` running. |
-| `pnpm diagram`   | Re-render `docs/data-model.png` from `docs/data-model.mmd` (uses your installed Chrome)                                                                                    |
+| Command             | What it does                                                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`          | Vite dev server                                                                                                                                                            |
+| `pnpm build`        | Typecheck and build the app to `dist/`. This is what Vercel runs; Vercel builds `api/[name].ts` itself.                                                                    |
+| `pnpm typecheck`    | TypeScript for the app, `server/`, `api/` and tests                                                                                                                        |
+| `pnpm lint`         | ESLint (type-aware)                                                                                                                                                        |
+| `pnpm format`       | Prettier                                                                                                                                                                   |
+| `pnpm emulators`    | Start the Auth, Firestore and Storage emulators and the Emulator UI                                                                                                        |
+| `pnpm seed`         | Wipe the emulators and create 3 people and 2 groups (NGN and JPY) through the real API. Needs `pnpm dev` running. Refuses anything but local `demo-` emulators.            |
+| `pnpm ocr:fixtures` | Measure scan to fill on the fixture receipts (writes `docs/ocr-fixtures.md`)                                                                                               |
+| `pnpm demo`         | Step-by-step DEMO.md for a screen recording. It seeds, opens each page and copies the DevTools snippet with this run's ids. Needs `pnpm emulators` and `pnpm dev` running. |
+| `pnpm diagram`      | Re-render `docs/data-model.png` from `docs/data-model.mmd` (uses your installed Chrome)                                                                                    |
 
 ## Deploying
 

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CurrencyCode } from '../lib/money'
+import type { ReceiptReading } from '../lib/receiptText'
 import { ExpenseForm, type ExpenseFormValues, type FormMember } from './ExpenseForm'
+import type { ReceiptTools } from './ReceiptBox'
 
 afterEach(cleanup)
 
@@ -14,7 +16,11 @@ const members: FormMember[] = [
 ]
 
 function renderForm(
-  opts: { currency?: CurrencyCode; initial?: Parameters<typeof ExpenseForm>[0]['initial'] } = {},
+  opts: {
+    currency?: CurrencyCode
+    initial?: Parameters<typeof ExpenseForm>[0]['initial']
+    receiptTools?: ReceiptTools
+  } = {},
 ) {
   const onSubmit = vi.fn<(v: ExpenseFormValues) => void>()
   render(
@@ -23,6 +29,7 @@ function renderForm(
       members={members}
       me="ada"
       initial={opts.initial}
+      {...(opts.receiptTools ? { receiptTools: opts.receiptTools } : {})}
       submitLabel="Add expense"
       onSubmit={onSubmit}
       onCancel={vi.fn()}
@@ -194,5 +201,65 @@ describe('<ExpenseForm> checks and editing', () => {
     )
     const list = screen.getByRole('list')
     expect(within(list).getAllByText(/₦33\.3/)).toHaveLength(3)
+  })
+})
+
+describe('<ExpenseForm> suggestions from a scanned receipt', () => {
+  /** Shrinking and reading mocked: the photo "reads" as the given result. */
+  const tools = (reading: ReceiptReading): ReceiptTools => ({
+    shrink: () => Promise.resolve({ blob: new Blob([new Uint8Array(4)]), before: 9, after: 4 }),
+    scan: () => Promise.resolve(reading),
+  })
+  const scanPhoto = async () => {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Receipt photo file'), {
+        target: { files: [new File([new Uint8Array(4)], 'r.jpg', { type: 'image/jpeg' })] },
+      })
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+  const titleBox = () => screen.getByLabelText<HTMLInputElement>(/What was it for\?/)
+  const amountBox = () => screen.getByLabelText<HTMLInputElement>(/^Amount/)
+  const tags = () => screen.queryAllByText('Suggested, check it')
+
+  it('fills in the title and amount, tagged "Suggested, check it"', async () => {
+    renderForm({
+      receiptTools: tools({ kind: 'clear', title: 'Shoprite Lekki', amountMinor: 1_763_000 }),
+    })
+    await scanPhoto()
+    expect(titleBox().value).toBe('Shoprite Lekki')
+    expect(amountBox().value).toBe('17630')
+    expect(tags()).toHaveLength(2)
+    // The tag is part of each field's label, so screen readers hear it too.
+    expect(screen.getByLabelText('What was it for? Suggested, check it')).toBe(titleBox())
+  })
+
+  it('editing a field removes its tag, and only its tag', async () => {
+    renderForm({
+      receiptTools: tools({ kind: 'clear', title: 'Shoprite Lekki', amountMinor: 1_763_000 }),
+    })
+    await scanPhoto()
+    fireEvent.change(amountBox(), { target: { value: '17000' } })
+    expect(tags()).toHaveLength(1)
+    expect(screen.getByLabelText('What was it for? Suggested, check it')).toBe(titleBox())
+    fireEvent.change(titleBox(), { target: { value: 'Groceries' } })
+    expect(tags()).toHaveLength(0)
+  })
+
+  it('keeps a title the person already typed, and still suggests the amount', async () => {
+    renderForm({ receiptTools: tools({ kind: 'clear', title: 'Lawson', amountMinor: 1_000_000 }) })
+    typeInto('What was it for?', 'Snacks')
+    await scanPhoto()
+    expect(titleBox().value).toBe('Snacks')
+    expect(amountBox().value).toBe('10000')
+    expect(tags()).toHaveLength(1)
+  })
+
+  it('never saves on its own', async () => {
+    const onSubmit = renderForm({
+      receiptTools: tools({ kind: 'clear', title: 'Shoprite Lekki', amountMinor: 1_763_000 }),
+    })
+    await scanPhoto()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

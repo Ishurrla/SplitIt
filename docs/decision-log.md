@@ -354,6 +354,54 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - **Result:** the browser now gets the 413 and its message in about 20 to 30 ms, and the transport tests still pass.
   - The app itself never sends a body that size. This only affects what someone calling the API by hand would see.
 
+### 38. Scan to fill: tesseract.js on the device, self-hosted, measured only on synthetic fixtures
+
+- **Library.** tesseract.js 7.0.0 and `@tesseract.js-data/eng` (English only), both approved; no other new dependency.
+  - Its install script only prints an Open Collective message, so it is denied in `pnpm-workspace.yaml`.
+  - `pnpm add` had first written a placeholder line there, `tesseract.js: set this to true or false`, which made the key appear twice; I removed it.
+- **Self-hosted.** By default tesseract.js loads its worker, engine and language data from jsDelivr, so all three paths are set to `/ocr/<version>/` on this site.
+  - A Vite plugin serves the files from `node_modules` in dev and copies them into the build, with a manifest of their sizes.
+  - Naming the engine's `.js` file directly makes the worker load exactly that file and fetch the `.wasm` beside it: 2.86 MB, instead of the 3.9 MB `.wasm.js` with the binary inlined as base64. `WebAssembly.validate` on a tiny SIMD module (the same probe tesseract.js uses) picks the SIMD or plain build.
+  - `vercel.json` caches `/ocr/(.*)` for a year as immutable; the folder name is the version.
+  - `cacheMethod: 'none'`: no copy of the language data in IndexedDB on top of the HTTP cache.
+- **Download size, measured from the files:** 6,011,052 bytes for one browser (worker 111,307, engine glue 89,271, engine 2,857,601, English data 2,952,873). That is "about 6 MB", as the message says.
+  - The build reports the `.wasm` at about 1.08 MB gzipped. If Vercel compresses it in transit, the real transfer is smaller; untested.
+- **Progress.** tesseract.js reports its own loading only as 0 or 1, so before the first scan the app downloads the four files itself with a stream reader and counts bytes against the manifest. tesseract.js then finds them in the browser cache.
+  - A `localStorage` flag stops the message showing again.
+  - In the browser, the second scan after a reload went straight to "Reading the receipt…".
+  - Requests made inside the worker don't show in the page's resource timing or the extension's network log. I couldn't measure whether the worker re-fetched the engine and data from the cache or the network. In dev the files are `no-cache`; on Vercel, immutable.
+- **Reading the original.** The original photo is read, drawn the right way up at up to 2000 px, not the 250 KB stored copy, because small receipt print needs the pixels.
+  - The worker is reused and closed after 2 minutes idle.
+  - A scan that finishes after the photo changed or was removed is ignored (a run counter).
+- **Suggestions only, as in the prototype.** The amount is always filled in; the title only when empty or still a suggestion. Both get a "Suggested, check it" tag inside the label, with a real space before it, because the first version made screen readers hear "What was it for?Suggested". Typing in a field removes its tag; nothing is saved automatically.
+- **Wording that differs from the prototype:**
+  - "Couldn't read this photo" drops the prototype's "It's a bit blurry", since the app can't know why.
+  - A photo that re-encoding made no smaller says "121 KB, already small" instead of "Shrunk from 120 KB to 121 KB", which the browser check exposed.
+- **Accessibility.**
+  - A hidden live region announces each stage, with download progress in tens of percent.
+  - The sweep line is `display: none` under `prefers-reduced-motion`; I checked that only in CSS, because the browser extension can't switch reduced motion on.
+  - The scanning states were seen in the dark theme in the browser.
+- **The parser** (`src/lib/receiptText.ts`, through `money.ts`) has 20 unit tests on realistic OCR text: clean, messy, yen, the total on the next line, decimal commas, no total, noise. Three changes came from measurements:
+  - **The yen phone fixture** came back from OCR with "TOTAL" as "Joa." and "Cash" as "erin". Falling back to the largest amount marked the cash, ¥3,000, as most likely. The receipt's own arithmetic now decides when no total line is readable: cash minus change (3,000 − 272 = 2,728, and the cash is dropped) or sub-total plus tax. The picker then marks ¥2,728 and labels it "Total".
+  - **A photo with no text** produced OCR fragments, and in the browser the picker offered ¥7, ¥5 and ¥4. Without a total line, only money-shaped amounts now count: a separator or decimals, a currency mark, or at least three digits. A `none` result also suggests no title.
+  - **Picker labels** cut "Green tea x4" to "Green tea x"; only the last number on a line is stripped now.
+- **Real OCR on the fixtures, measured** (`pnpm ocr:fixtures`, Node, the same engine and model; [docs/ocr-fixtures.md](ocr-fixtures.md)). These are 7 synthetic images drawn from the prototype's samples:
+  - **First run (6 fixtures, the parser before the arithmetic and noise rules):**
+    - amount right on 5;
+    - the yen phone photo only in the picker, with the wrong one marked;
+    - title right on 5 (the 220 px image read "Shoprite Lerkt").
+  - **Last run (7 fixtures, with the no-text image):**
+    - amount right on 6 of 7, the no-text one correctly giving "none";
+    - the yen phone photo in the picker, with the right total marked most likely;
+    - title right on 6 of 7, still "Shoprite Lerkt" at 220 px;
+    - OCR confidence 74 to 91 on the receipts and 23 on the no-text image.
+- **In the browser** (dev server, emulators):
+  - **First scan, naira phone fixture:** "Downloading…" at 125 ms, "Reading…" at 256 ms, filled in at 2,254 ms. From localhost the download is so fast that only 0% and 50% were visible.
+  - **Second scan, after a reload:** no download message; done at 2,363 ms.
+  - **Yen phone fixture:** the picker, then picking filled in ¥2728 and "Lawson Shibuya".
+  - **No-text photo:** "Couldn't read this photo".
+- **Not claimed: accuracy on real receipts.** Next step: 3 to 5 real photos from you, blurred where private.
+
 ## The three entries worth reading first
 
 1. **24, proving the transaction is what stops overpayment.** A test that passed with the safeguard removed proved nothing. Taking the transaction out and watching the race tests fail, after making the race real, is what proved it.
