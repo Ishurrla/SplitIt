@@ -406,6 +406,7 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - **A table header ending in "Total"** (no amount) took the first item's price as a second total, so a clear receipt went to the picker with that price in it. Only a line that is just a total label ("TOTAL", "Grand Total:", "TOTAL NGN") now takes the amount from the next line.
   - **Garbled first lines became titles:** a stray bracket on a misread name, and a logo read as a short repeated-letter word in front of the name. The first candidate line now decides: if it is mostly symbols or digits, has a symbol a name doesn't use, or starts with such a logo word, there is no title. Printed rules and `***` decoration are still skipped. An empty title is cheaper to fix than junk.
   - After the changes, all three were filled in directly with no picker; two came back with no title. The paper receipts haven't been checked against these yet. The synthetic fixtures gave the same results as before.
+- **One unexplained test failure.** While checking the commit above, one full `vitest run` reported 1 failed and 222 passed. The output wasn't saved, so which test failed is unknown. It ran right after lint, `tsc` and prettier, with the dev server running. Fourteen full runs afterwards all passed 223 of 223 (four straight after, then ten in a row with any failing output saved; none failed). Like the one-time guard-test failure in entry 35, the cause wasn't captured. If it happens again, save the output first.
 
 ## The three entries worth reading first
 
