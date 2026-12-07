@@ -186,7 +186,7 @@ export function ReceiptBox({
         const percent = Math.floor((scanState.loaded / Math.max(1, scanState.total)) * 100)
         info = (
           <>
-            <p className="font-semibold">Downloading the reader (about 6 MB, once)</p>
+            <p className="font-semibold">Downloading the reader (about 4 MB, once)</p>
             <div
               role="progressbar"
               aria-label="Downloading the reader"

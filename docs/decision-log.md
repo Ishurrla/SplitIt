@@ -364,8 +364,9 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - Naming the engine's `.js` file directly makes the worker load exactly that file and fetch the `.wasm` beside it: 2.86 MB, instead of the 3.9 MB `.wasm.js` with the binary inlined as base64. `WebAssembly.validate` on a tiny SIMD module (the same probe tesseract.js uses) picks the SIMD or plain build.
   - `vercel.json` caches `/ocr/(.*)` for a year as immutable; the folder name is the version.
   - `cacheMethod: 'none'`: no copy of the language data in IndexedDB on top of the HTTP cache.
-- **Download size, measured from the files:** 6,011,052 bytes for one browser (worker 111,307, engine glue 89,271, engine 2,857,601, English data 2,952,873). That is "about 6 MB", as the message says.
+- **Download size, measured from the files:** 6,011,052 bytes for one browser (worker 111,307, engine glue 89,271, engine 2,857,601, English data 2,952,873). That is "about 6 MB", as the message first said.
   - The build reports the `.wasm` at about 1.08 MB gzipped. If Vercel compresses it in transit, the real transfer is smaller; untested.
+  - Measured after the deploy: Vercel serves the `.wasm` as `application/wasm` with Brotli, 1,054,972 bytes in transit; worker 33,023 and glue 25,015 also Brotli; the English data goes as-is (2,952,873). A first scan transfers 4,066,106 bytes, so the message now says "about 4 MB". The progress bar counts decompressed bytes against the manifest, so it is unaffected.
 - **Progress.** tesseract.js reports its own loading only as 0 or 1, so before the first scan the app downloads the four files itself with a stream reader and counts bytes against the manifest. tesseract.js then finds them in the browser cache.
   - A `localStorage` flag stops the message showing again.
   - In the browser, the second scan after a reload went straight to "Reading the receipt…".
@@ -381,7 +382,7 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - A hidden live region announces each stage, with download progress in tens of percent.
   - The sweep line is `display: none` under `prefers-reduced-motion`; I checked that only in CSS, because the browser extension can't switch reduced motion on.
   - The scanning states were seen in the dark theme in the browser.
-- **The parser** (`src/lib/receiptText.ts`, through `money.ts`) has 20 unit tests on realistic OCR text: clean, messy, yen, the total on the next line, decimal commas, no total, noise. Three changes came from measurements:
+- **The parser** (`src/lib/receiptText.ts`, through `money.ts`) has 24 unit tests on realistic OCR text: clean, messy, yen, the total on the next line, decimal commas, no total, noise. Three changes came from measurements:
   - **The yen phone fixture** came back from OCR with "TOTAL" as "Joa." and "Cash" as "erin". Falling back to the largest amount marked the cash, ¥3,000, as most likely. The receipt's own arithmetic now decides when no total line is readable: cash minus change (3,000 − 272 = 2,728, and the cash is dropped) or sub-total plus tax. The picker then marks ¥2,728 and labels it "Total".
   - **A photo with no text** produced OCR fragments, and in the browser the picker offered ¥7, ¥5 and ¥4. Without a total line, only money-shaped amounts now count: a separator or decimals, a currency mark, or at least three digits. A `none` result also suggests no title.
   - **Picker labels** cut "Green tea x4" to "Green tea x"; only the last number on a line is stripped now.
@@ -401,6 +402,10 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - **Yen phone fixture:** the picker, then picking filled in ¥2728 and "Lawson Shibuya".
   - **No-text photo:** "Couldn't read this photo".
 - **Not claimed: accuracy on real receipts.** Next step: 3 to 5 real photos from you, blurred where private.
+- **First real photos (3, kept out of the repo; no text from them is in it).** Read in the browser through `scanOnDevice`. Two parser changes came from them, each with a made-up regression test:
+  - **A table header ending in "Total"** (no amount) took the first item's price as a second total, so a clear receipt went to the picker with that price in it. Only a line that is just a total label ("TOTAL", "Grand Total:", "TOTAL NGN") now takes the amount from the next line.
+  - **Garbled first lines became titles:** a stray bracket on a misread name, and a logo read as a short repeated-letter word in front of the name. The first candidate line now decides: if it is mostly symbols or digits, has a symbol a name doesn't use, or starts with such a logo word, there is no title. Printed rules and `***` decoration are still skipped. An empty title is cheaper to fix than junk.
+  - After the changes, all three were filled in directly with no picker; two came back with no title. The paper receipts haven't been checked against these yet. The synthetic fixtures gave the same results as before.
 
 ## The three entries worth reading first
 

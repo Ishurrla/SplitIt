@@ -1,7 +1,7 @@
 import type { Worker } from 'tesseract.js'
 
 // Reads the text on a receipt photo, entirely in the browser (decision log 38). The photo is never
-// sent anywhere for scanning. tesseract.js and its files (about 6 MB) are loaded only when someone
+// sent anywhere for scanning. tesseract.js and its files (about 4 MB over the network) are loaded only when someone
 // scans, from this app's own /ocr/<version>/ folder (vite.config.ts), never from a CDN.
 //
 // The first time, the files are downloaded here first, so the form can show progress; tesseract.js

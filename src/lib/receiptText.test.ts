@@ -115,6 +115,40 @@ describe('readReceiptText', () => {
     expect(readReceiptText(text, 'NGN')).toMatchObject({ kind: 'clear', amountMinor: 550_000 })
   })
 
+  it('a column header ending in "Total" does not make the first item a total', () => {
+    // Made-up receipt with a table: the header says "Total" with no amount, and the next line is
+    // the first item. Its price (7.00) used to be read as a second total, giving a picker.
+    const text = `CORNER BOOKS
+Item Qty Price Total
+Notebook 2 $3.50 $7.00
+Pens 1 $2.25 $2.25
+Sub Total: $9.25
+Tax: $0.75
+Total: $10.00`
+    expect(readReceiptText(text, 'USD')).toEqual({
+      kind: 'clear',
+      title: 'Corner Books',
+      amountMinor: 1_000,
+    })
+  })
+
+  it('a bare total label still takes the amount on the next line', () => {
+    for (const label of [
+      'TOTAL',
+      'Total:',
+      'GRAND TOTAL',
+      'TOTAL NGN',
+      '** TOTAL **',
+      'Amount due',
+    ]) {
+      const text = `Rice 3,500.00\nBeans 2,000.00\n${label}\n5,500.00`
+      expect(readReceiptText(text, 'NGN'), label).toMatchObject({
+        kind: 'clear',
+        amountMinor: 550_000,
+      })
+    }
+  })
+
   it('also knows "grand total", "amount due" and "balance due"', () => {
     expect(readReceiptText('Items 900.00\nGrand Total 1,000.00', 'NGN')).toMatchObject({
       amountMinor: 100_000,
@@ -225,5 +259,20 @@ describe('suggestTitle', () => {
     )
     expect(suggestTitle('Mama Cass Kitchen\n28/11')).toBe('Mama Cass Kitchen')
     expect(suggestTitle('28/11/2026 10:45\n12345')).toBeNull()
+  })
+
+  it('looks past printed rules and decoration around the name', () => {
+    expect(suggestTitle('------------\nSUNRISE DELI\n12 Marina Road')).toBe('Sunrise Deli')
+    expect(suggestTitle('*** SUNRISE DELI ***')).toBe('Sunrise Deli')
+    expect(suggestTitle("Ben & Jerry's\nIkeja")).toBe("Ben & Jerry's")
+  })
+
+  it('a garbled first line gives no title rather than junk', () => {
+    // Made-up OCR slips: a stray bracket, a line that is mostly symbols, a logo read as "XXO".
+    expect(suggestTitle('Lakeview Cafe]\nHarbour Street')).toBeNull()
+    expect(suggestTitle('|{ ~¢ ;; Rk\nLAKEVIEW CAFE')).toBeNull()
+    expect(suggestTitle('XXO LAKEVIEW CAFE\n4 Harbour Street')).toBeNull()
+    // A short shouted name on its own is still a title.
+    expect(suggestTitle('ZOO\nHarbour Street')).toBe('Zoo')
   })
 })

@@ -123,13 +123,13 @@ describe('<ReceiptBox> before a photo', () => {
 })
 
 describe('<ReceiptBox> scanning', () => {
-  it('the first time: "Downloading the reader (about 6 MB, once)" with progress, then reading', async () => {
+  it('the first time: "Downloading the reader (about 4 MB, once)" with progress, then reading', async () => {
     const s = controlledScan()
     const { busy } = renderBox({ scan: s.scan })
     await pick()
     expect(busy).toEqual([true, false])
     await s.progress({ stage: 'downloading', loaded: 2_404_421, total: 6_011_052 })
-    expect(screen.getByText('Downloading the reader (about 6 MB, once)')).toBeTruthy()
+    expect(screen.getByText('Downloading the reader (about 4 MB, once)')).toBeTruthy()
     const bar = screen.getByRole('progressbar', { name: 'Downloading the reader' })
     expect(bar.getAttribute('aria-valuenow')).toBe('40')
     expect(screen.getByText(/40% · 2\.4 MB of 6\.0 MB/)).toBeTruthy()

@@ -8,13 +8,13 @@ These fixtures are drawn from the prototype's sample receipts (clean monospace t
 
 | Fixture                 | What it is                                                        | Expected (minor units) | Got                            | Amount    | Title suggested | Title | OCR confidence | ms  |
 | ----------------------- | ----------------------------------------------------------------- | ---------------------- | ------------------------------ | --------- | --------------- | ----- | -------------- | --- |
-| ngn-clear.jpg           | Naira sample, 660 px wide, clean                                  | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 81             | 421 |
-| ngn-total-next-line.jpg | Naira, "TOTAL" with ₦17,630.00 on the next line                   | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 74             | 369 |
-| ngn-phone.jpg           | Naira as a rough phone photo: tilted 3°, blurred, noisy, JPEG 0.6 | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 88             | 323 |
-| ngn-small.jpg           | Naira at 220 px wide (very low resolution)                        | 1763000                | 1763000                        | right     | Shoprite Lerkt  | WRONG | 81             | 132 |
-| jpy-clear.jpg           | Yen sample, 660 px wide, clean                                    | 2728                   | 2728                           | right     | Lawson Shibuya  | right | 91             | 259 |
-| jpy-phone.jpg           | Yen as a rough phone photo                                        | 2728                   | picker: 2728*, 2480, 1080, 760 | in picker | Lawson Shibuya  | right | 80             | 255 |
-| no-text.jpg             | Coloured circles, no text at all                                  | none                   | none                           | right     | (none)          | right | 23             | 262 |
+| ngn-clear.jpg           | Naira sample, 660 px wide, clean                                  | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 81             | 509 |
+| ngn-total-next-line.jpg | Naira, "TOTAL" with ₦17,630.00 on the next line                   | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 74             | 448 |
+| ngn-phone.jpg           | Naira as a rough phone photo: tilted 3°, blurred, noisy, JPEG 0.6 | 1763000                | 1763000                        | right     | Shoprite Lekki  | right | 88             | 369 |
+| ngn-small.jpg           | Naira at 220 px wide (very low resolution)                        | 1763000                | 1763000                        | right     | Shoprite Lerkt  | WRONG | 81             | 146 |
+| jpy-clear.jpg           | Yen sample, 660 px wide, clean                                    | 2728                   | 2728                           | right     | Lawson Shibuya  | right | 91             | 266 |
+| jpy-phone.jpg           | Yen as a rough phone photo                                        | 2728                   | picker: 2728*, 2480, 1080, 760 | in picker | Lawson Shibuya  | right | 80             | 261 |
+| no-text.jpg             | Coloured circles, no text at all                                  | none                   | none                           | right     | (none)          | right | 23             | 269 |
 
 ## What OCR read
 

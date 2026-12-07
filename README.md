@@ -290,7 +290,7 @@ When you add a receipt photo, SplitIt can read it and suggest the title and the 
 
 - [tesseract.js](https://github.com/naptha/tesseract.js) 7 (Apache-2.0) with the English `4.0.0_best_int` model (MIT), loaded only when someone scans, never in the main bundle.
 - **All files are served by this app** from `/ocr/7.0.0/`, never a CDN: the worker, one WebAssembly engine (with or without SIMD, whichever the browser supports), and the English data. `vite.config.ts` copies them into the build; `vercel.json` caches them for a year, since the folder name changes with the version.
-- **The first scan downloads about 6 MB:**
+- **The first scan downloads about 6 MB of files, about 4 MB over the network:**
 
   | File                                      | Size                |
   | ----------------------------------------- | ------------------- |
@@ -300,7 +300,8 @@ When you add a receipt photo, SplitIt can read it and suggest the title and the 
   | English data `eng.traineddata.gz`         | 2,952,873 bytes     |
   | **Total**                                 | **6,011,052 bytes** |
 
-  The box shows "Downloading the reader (about 6 MB, once)" with progress, then remembers (in `localStorage`) not to show it again.
+  Measured on the live site: Vercel sends the `.wasm`, worker and glue Brotli-compressed (the engine is 1,054,972 bytes in transit), and the English data is already gzip, so a first scan transfers 4,066,106 bytes.
+  The box shows "Downloading the reader (about 4 MB, once)" with progress, then remembers (in `localStorage`) not to show it again.
 
 - **The photo is read at up to 2000 px**, from the original you picked, not the 250 KB copy that is stored: small print needs the resolution.
 - **Parsing** is in [src/lib/receiptText.ts](src/lib/receiptText.ts) and goes through `money.ts`, so naira comes out in kobo and yen in whole yen. It handles:

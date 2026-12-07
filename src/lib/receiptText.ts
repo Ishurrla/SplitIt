@@ -37,6 +37,16 @@ const MAX_CANDIDATES = 4
 // "total" as OCR tends to read it: T0TAL, TOTA1, TOTAI, Tota|.
 const TOTAL = String.raw`t[o0]t[a@4][l1i|]`
 
+/**
+ * A line that is only a "total" label, perhaps with a colon or a currency mark ("TOTAL",
+ * "Grand Total:", "TOTAL NGN"), so its amount is on the next line. A column header such as
+ * "Item Qty Price Total" also says total but has other words: it is not one.
+ */
+const BARE_TOTAL = new RegExp(
+  String.raw`^[\W_]*(?:grand\s+)?(?:${TOTAL}(?:\s+due|\s+amount)?|amount\s+due|balance\s+due|to\s+pay)[\s:=.*-]*(?:\(?(?:ngn|jpy|[n₦#¥$€£])\)?)?[\s:=.*-]*$`,
+  'iu',
+)
+
 /** What a line is about, from its words. The order matters: "sub-total" also contains "total". */
 function kindOf(text: string): LineKind {
   const t = text.toLowerCase()
@@ -169,12 +179,14 @@ function readLines(text: string, currency: CurrencyCode): Line[] {
       shaped: read?.moneyShaped ?? false,
     }
   })
-  // "TOTAL" alone on its line, with the amount on the next one.
+  // "TOTAL" alone on its line, with the amount on the next one. Not a column header that ends in
+  // "Total": the line after that is the first item, and its price is not a total.
   lines.forEach((line, i) => {
     const next = lines[i + 1]
     if (
       line.kind === 'total' &&
       line.amount === null &&
+      BARE_TOTAL.test(line.text) &&
       next?.kind === 'other' &&
       next.amount !== null
     ) {
@@ -189,25 +201,44 @@ function readLines(text: string, currency: CurrencyCode): Line[] {
 const SKIP_TITLE =
   /receipt|invoice|welcome|tel\b|phone|www|http|@|date|time|cashier|till|vat|tax|total|thank|customer|copy|order|table/i
 
+/** A printed rule ("-----", "*****"), not text: the title is looked for below it. */
+const RULE_LINE = /^[\s*=_~.-]+$/
+/** Decoration around a name: "*** SHOPRITE ***". */
+const DECORATION = /^[\s*=_~.-]+|[\s*=_~.-]+$/g
+/** Everything a shop name is made of. Any other symbol (], |, ¢, §…) means OCR garbled the line. */
+const NAME_CHARS = /^[\p{L}\p{N} &'’.,:/()!-]+$/u
+
 /**
- * A shop name to suggest as the title: the first of the top few lines that is mostly letters.
- * "SHOPRITE LEKKI" -> "Shoprite Lekki". Suggestion only.
+ * A short word in capitals with a repeated letter ("HAA", "III", "WW") in front of the name:
+ * the usual reading of a logo printed beside it.
+ */
+function looksLikeLogo(word: string): boolean {
+  return /^\p{Lu}{2,3}$/u.test(word) && new Set(word).size < word.length
+}
+
+/**
+ * A shop name to suggest as the title, from the first line at the top that isn't a heading, a
+ * date, a phone number or a printed rule. "SHOPRITE LEKKI" -> "Shoprite Lekki".
+ * If that line is garbled (mostly symbols or digits, a stray symbol, a logo read as a word),
+ * there is no title: an empty box is better than junk to delete. Suggestion only.
  */
 export function suggestTitle(text: string): string | null {
-  const lines = ocrLines(text).slice(0, 6)
-  for (const line of lines) {
-    if (SKIP_TITLE.test(line)) continue
-    const letters = (line.match(/\p{L}/gu) ?? []).length
-    const visible = line.replace(/\s/g, '').length
-    if (letters < 3 || letters / visible < 0.75) continue
-    const clean = line
-      .replace(/[^\p{L}\p{N}&'\- ]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (clean.length < 3) continue
-    return clean.split(' ').map(fixTitleWord).join(' ').slice(0, 60)
+  for (const line of ocrLines(text).slice(0, 6)) {
+    if (SKIP_TITLE.test(line) || RULE_LINE.test(line)) continue
+    return titleFrom(line.replace(DECORATION, ''))
   }
   return null
+}
+
+/** The line as a title, or null when it is garbled. */
+function titleFrom(line: string): string | null {
+  const letters = (line.match(/\p{L}/gu) ?? []).length
+  const visible = line.replace(/\s/g, '').length
+  if (letters < 3 || letters / visible < 0.75) return null
+  if (!NAME_CHARS.test(line)) return null
+  const words = line.split(' ')
+  if (words.length > 1 && looksLikeLogo(words[0] ?? '')) return null
+  return words.map(fixTitleWord).join(' ').slice(0, 60)
 }
 
 /**
