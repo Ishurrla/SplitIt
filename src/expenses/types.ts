@@ -11,7 +11,13 @@ export interface Expense {
   /** uid -> share in minor units; adds up exactly to amountMinor. */
   splits: Record<string, number>
   splitUserIds: string[]
-  receiptPath: string | null
+  /**
+   * Whether it has a receipt photo, and the photo's size. The photo itself is a separate
+   * document (groups/{gid}/receipts/{eid}), loaded only when someone opens it. Missing on
+   * expenses saved before receipts moved to Firestore.
+   */
+  hasReceipt?: boolean
+  receiptBytes?: number
   createdAt: Timestamp | null
   updatedAt: Timestamp | null
 }

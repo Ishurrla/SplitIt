@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  admin,
-  client,
-  expectCode,
-  fileExists,
-  putFile,
-  read,
-  useEmulators,
-  type TestClient,
-} from './harness'
+import { admin, client, expectCode, read, useEmulators, type TestClient } from './harness'
 import { balancesOf, expectBalancesExact, newId, save, setupGroup } from './scenario'
 
 // saveExpense and deleteExpense. After every change the stored balances are compared with balances
@@ -32,7 +23,8 @@ describe('saveExpense: adding', () => {
       amountMinor: 10_000,
       paidBy: a.uid,
       createdBy: a.uid,
-      receiptPath: null,
+      hasReceipt: false,
+      receiptBytes: 0,
     })
     expect((doc?.splitUserIds as string[]).sort()).toEqual([a.uid, b.uid, c.uid].sort())
     expect((await read(`groups/${groupId}`))?.expenseCount).toBe(1)
@@ -173,7 +165,6 @@ describe('saveExpense: refusing bad input', () => {
         amountMinor: 1,
         paidBy: a.uid,
         splits: { [a.uid]: 1 },
-        receiptPath: null,
         createdBy: 'someone',
       }),
       'invalid-argument',
@@ -440,72 +431,5 @@ describe('expenses involving someone who left (pastMembers)', () => {
       splits: { [a.uid]: 501, [c.uid]: 500 },
     })
     expect(await balancesOf(groupId)).toEqual({ [a.uid]: -501, [c.uid]: 501 })
-  })
-})
-
-describe('receipts', () => {
-  it('stores a receipt uploaded to the expense folder', async () => {
-    const { groupId, people } = await setupGroup(['Ada'])
-    const [a] = people as [TestClient]
-    const expenseId = newId()
-    const path = `receipts/${groupId}/${expenseId}/r1.jpg`
-    await putFile(path)
-    await save(a, groupId, {
-      expenseId,
-      amountMinor: 100,
-      paidBy: a.uid,
-      splits: { [a.uid]: 100 },
-      receiptPath: path,
-    })
-    expect((await read(`groups/${groupId}/expenses/${expenseId}`))?.receiptPath).toBe(path)
-  })
-
-  it("refuses a receipt from another expense's folder, or one not uploaded", async () => {
-    const { groupId, people } = await setupGroup(['Ada'])
-    const [a] = people as [TestClient]
-    const expenseId = newId()
-    await putFile(`receipts/${groupId}/other${'x'.repeat(15)}/r.jpg`)
-    await expectCode(
-      save(a, groupId, {
-        expenseId,
-        amountMinor: 1,
-        paidBy: a.uid,
-        splits: { [a.uid]: 1 },
-        receiptPath: `receipts/${groupId}/other${'x'.repeat(15)}/r.jpg`,
-      }),
-      'invalid-argument',
-    )
-    await expectCode(
-      save(a, groupId, {
-        expenseId,
-        amountMinor: 1,
-        paidBy: a.uid,
-        splits: { [a.uid]: 1 },
-        receiptPath: `receipts/${groupId}/${expenseId}/missing.jpg`,
-      }),
-      'failed-precondition',
-    )
-  })
-
-  it('deletes the old photo when it is replaced or removed, and all photos with the expense', async () => {
-    const { groupId, people } = await setupGroup(['Ada'])
-    const [a] = people as [TestClient]
-    const expenseId = newId()
-    const one = `receipts/${groupId}/${expenseId}/one.jpg`
-    const two = `receipts/${groupId}/${expenseId}/two.jpg`
-    await putFile(one)
-    await putFile(two)
-    const base = { expenseId, amountMinor: 100, paidBy: a.uid, splits: { [a.uid]: 100 } }
-    await save(a, groupId, { ...base, receiptPath: one })
-    await save(a, groupId, { ...base, receiptPath: two })
-    expect(await fileExists(one)).toBe(false)
-    await save(a, groupId, { ...base, receiptPath: null })
-    expect(await fileExists(two)).toBe(false)
-
-    const three = `receipts/${groupId}/${expenseId}/three.jpg`
-    await putFile(three)
-    await save(a, groupId, { ...base, receiptPath: three })
-    await a.call('deleteExpense', { groupId, expenseId })
-    expect(await fileExists(three)).toBe(false)
   })
 })

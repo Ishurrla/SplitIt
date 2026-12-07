@@ -27,6 +27,10 @@ export function describeActivity(
       return `${actor} edited ${text('title')}`
     case 'expense.deleted':
       return `${actor} deleted ${text('title')}${amount()}`
+    case 'receipt.added':
+      return `${actor} added a receipt to ${text('title')}`
+    case 'receipt.removed':
+      return `${actor} removed the receipt from ${text('title')}`
     case 'payment.recorded':
       return `${nameOf(text('from'))} paid ${object(text('to'))}${amount()}`
     case 'member.joined':

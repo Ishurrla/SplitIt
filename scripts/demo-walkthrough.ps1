@@ -100,6 +100,7 @@ Wait-Next
 Show-Step 'Open Lekki weekend (NGN)'
 Open-Page $Lekki
 Say 'Show: the ledger, where everyone stands, and the settle-up plan.'
+Say 'Show: the camera icon on "Fuel and tolls" opens the receipt Bayo added (stored in Firestore).'
 Say 'Optional: open the same link as bayo@example.com in a private window, add an expense'
 Say 'in one window and watch it appear in the other.'
 Wait-Next
@@ -125,10 +126,13 @@ await __splitit.read('groups/$($ids.tokyo)/expenses')
 await __splitit.read('groups/$($ids.tokyo)/members')
 await __splitit.read('groups')
 await __splitit.create('groups/$($ids.tokyo)/members/' + __splitit.whoAmI(), { role: 'owner' })
+await __splitit.read('groups/$($ids.tokyo)/receipts')
 await __splitit.read('groups/$($ids.lekki)')
 await __splitit.write('groups/$($ids.lekki)', { ['balances.' + __splitit.whoAmI()]: 0 })
 await __splitit.create('groups/$($ids.lekki)/expenses/fake', { title: 'x', amountMinor: 1 })
 await __splitit.remove('groups/$($ids.lekki)')
+await __splitit.read('groups/$($ids.lekki)/receipts')
+await __splitit.create('groups/$($ids.lekki)/receipts/fake', { bytes: 1 })
 "@
 if (-not $NoBrowser) {
   Set-Clipboard -Value $snippet
@@ -136,7 +140,8 @@ if (-not $NoBrowser) {
 }
 Write-Host ''
 Write-Host $snippet -ForegroundColor Gray
-Say 'Expect: everything about Tokyo refused (permission-denied), reading Lekki allowed,'
+Say 'Expect: everything about Tokyo refused (permission-denied), reading Lekki (and its'
+Say 'receipts) allowed,'
 Say 'and every write refused: money only moves through the API.'
 Say '(If Chrome asks, type "allow pasting" first.)'
 Wait-Next
@@ -154,6 +159,6 @@ Wait-Next
 Show-Step 'The same checks, automated'
 Say 'Stop the emulators first (Ctrl+C in their terminal): the tests start their own.'
 Say 'Then run:  pnpm test:rules'
-Say '126 checks on firestore.rules and storage.rules, with a pass/fail table at the end.'
+Say '141 checks on firestore.rules and storage.rules, with a pass/fail table at the end.'
 Write-Host ''
 Write-Host 'Walkthrough finished.' -ForegroundColor Green

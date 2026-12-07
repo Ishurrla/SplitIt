@@ -4,19 +4,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
 import { afterAll, beforeAll, describe, it } from 'vitest'
-import {
-  A,
-  AVATAR_A,
-  B,
-  BUCKET,
-  C,
-  COVER,
-  EMAIL,
-  G1,
-  RECEIPT,
-  createWorld,
-  smallFile,
-} from './world'
+import { A, AVATAR_A, B, BUCKET, C, COVER, EMAIL, G1, createWorld, smallFile } from './world'
 
 let env: RulesTestEnvironment
 
@@ -40,40 +28,38 @@ const upload = (
   bytes = 1024,
 ): Promise<unknown> => Promise.resolve(storage.ref(path).put(smallFile(bytes), { contentType }))
 
-describe('receipts/{gid}/{eid}/{file}', () => {
-  it('A (member) can read a receipt', () => assertSucceeds(as(A).ref(RECEIPT).getDownloadURL()))
-  it('C (member) can read a receipt', () => assertSucceeds(as(C).ref(RECEIPT).getMetadata()))
-  it('B (outsider) cannot read a receipt', () => assertFails(as(B).ref(RECEIPT).getDownloadURL()))
-  it('signed-out visitor cannot read a receipt', () =>
-    assertFails(signedOut().ref(RECEIPT).getDownloadURL()))
-  it('a member can upload a JPEG', () =>
-    assertSucceeds(upload(as(C), `receipts/${G1}/e2/r.jpg`, 'image/jpeg')))
-  it('a member can upload a PNG', () =>
-    assertSucceeds(upload(as(A), `receipts/${G1}/e2/r.png`, 'image/png')))
-  it('a member can upload a WebP', () =>
-    assertSucceeds(upload(as(A), `receipts/${G1}/e2/r.webp`, 'image/webp')))
+// Receipts left Storage for Firestore (decision log 36), so their old folder is closed to everyone.
+describe('receipts/ in Storage (no longer used)', () => {
+  it('A (owner) cannot upload a receipt here', () =>
+    assertFails(upload(as(A), `receipts/${G1}/e1/r.jpg`, 'image/jpeg')))
+  it('C (member) cannot upload a receipt here', () =>
+    assertFails(upload(as(C), `receipts/${G1}/e1/r.jpg`, 'image/jpeg')))
+  it('A (owner) cannot read anything here', () =>
+    assertFails(as(A).ref(`receipts/${G1}/e1/r.jpg`).getDownloadURL()))
+})
+
+// The image checks (isSmallImage) that covers and avatars share, tried on a cover by its owner.
+describe('photo uploads: type and size', () => {
+  it('accepts a JPEG', () => assertSucceeds(upload(as(A), `covers/${G1}/t.jpg`, 'image/jpeg')))
+  it('accepts a PNG', () => assertSucceeds(upload(as(A), `covers/${G1}/t.png`, 'image/png')))
+  it('accepts a WebP', () => assertSucceeds(upload(as(A), `covers/${G1}/t.webp`, 'image/webp')))
   it('rejects an SVG (can carry scripts)', () =>
-    assertFails(upload(as(A), `receipts/${G1}/e2/r.svg`, 'image/svg+xml')))
-  it('rejects a PDF', () =>
-    assertFails(upload(as(A), `receipts/${G1}/e2/r.pdf`, 'application/pdf')))
+    assertFails(upload(as(A), `covers/${G1}/t.svg`, 'image/svg+xml')))
+  it('rejects a PDF', () => assertFails(upload(as(A), `covers/${G1}/t.pdf`, 'application/pdf')))
   // The 5 MB uploads (here and for avatars) get a minute each, not the 20 s default: on a busy machine the emulator
   // can take longer than that to receive 5 MB before it even checks the rule (decision log 33).
   it(
     'rejects a file of exactly 5 MB',
-    () => assertFails(upload(as(A), `receipts/${G1}/e2/big.jpg`, 'image/jpeg', FIVE_MB)),
+    () => assertFails(upload(as(A), `covers/${G1}/big.jpg`, 'image/jpeg', FIVE_MB)),
     BIG_UPLOAD_TIMEOUT,
   )
   it(
     'accepts a file just under 5 MB',
-    () => assertSucceeds(upload(as(A), `receipts/${G1}/e2/ok.jpg`, 'image/jpeg', FIVE_MB - 1)),
+    () => assertSucceeds(upload(as(A), `covers/${G1}/ok.jpg`, 'image/jpeg', FIVE_MB - 1)),
     BIG_UPLOAD_TIMEOUT,
   )
-  it('B (outsider) cannot upload a receipt', () =>
-    assertFails(upload(as(B), `receipts/${G1}/e2/b.jpg`, 'image/jpeg')))
-  it('signed-out visitor cannot upload a receipt', () =>
-    assertFails(upload(signedOut(), `receipts/${G1}/e2/anon.jpg`, 'image/jpeg')))
-  it('a member cannot delete a receipt (only deleteExpense can)', () =>
-    assertFails(as(A).ref(RECEIPT).delete()))
+  it('signed-out visitor cannot upload anything', () =>
+    assertFails(upload(signedOut(), `covers/${G1}/anon.jpg`, 'image/jpeg')))
 })
 
 describe('avatars/{uid}/{file}', () => {

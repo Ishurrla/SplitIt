@@ -7,8 +7,9 @@ import firebase from 'firebase/compat/app'
 //   A (alice)  owns group g1           B (bob)   is in no group with A; owns g2
 //   C (carol)  is a plain member of g1
 //
-// g1 holds one expense, one payment, one activity entry and one pending invite, plus a receipt
-// and a cover photo in Storage. Everything is written with rules disabled, like the Admin SDK would.
+// g1 holds one expense with its receipt photo (in Firestore), one payment, one activity entry and
+// one pending invite, plus a cover photo in Storage. Everything is written with rules disabled,
+// like the Admin SDK would.
 
 export const A = 'alice'
 export const B = 'bob'
@@ -17,7 +18,8 @@ export const EMAIL = { [A]: 'alice@example.com', [B]: 'bob@example.com', [C]: 'c
 
 export const G1 = 'g1'
 export const G2 = 'g2'
-export const RECEIPT = `receipts/${G1}/e1/receipt.jpg`
+/** The receipt of expense e1, a Firestore document (decision log 36). */
+export const RECEIPT = `groups/${G1}/receipts/e1`
 export const COVER = `covers/${G1}/cover.jpg`
 export const AVATAR_A = `avatars/${A}/me.jpg`
 
@@ -81,9 +83,17 @@ export async function createWorld(): Promise<RulesTestEnvironment> {
       createdBy: A,
       splits: { [A]: 930_000, [C]: 930_000 },
       splitUserIds: [A, C],
-      receiptPath: RECEIPT,
+      hasReceipt: true,
+      receiptBytes: 4,
       createdAt: now,
       updatedAt: now,
+    })
+    await db.doc(RECEIPT).set({
+      data: firebase.firestore.Blob.fromUint8Array(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])),
+      mime: 'image/jpeg',
+      bytes: 4,
+      createdBy: A,
+      createdAt: now,
     })
     await db.doc(`groups/${G1}/payments/p1`).set({
       from: C,
@@ -120,7 +130,6 @@ export async function createWorld(): Promise<RulesTestEnvironment> {
 
     const storage = ctx.storage(BUCKET)
     const jpeg = { contentType: 'image/jpeg' }
-    await storage.ref(RECEIPT).put(smallFile(), jpeg)
     await storage.ref(COVER).put(smallFile(), jpeg)
     await storage.ref(AVATAR_A).put(smallFile(), jpeg)
   })

@@ -12,7 +12,10 @@ import { allowCall } from './rateLimit.js'
 // The protocol copies Firebase callables: POST { data } with Authorization: Bearer <ID token>;
 // the answer is 200 { result } or { error: { code, message } } with the callable's HTTP status.
 
-/** The largest body accepted. A saveExpense with every member in the split is about 2 KB. */
+/**
+ * The largest body accepted by default. A saveExpense with every member in the split is about
+ * 2 KB. A handler can allow more with defineHandler(fn, { maxBodyBytes }); only saveReceipt does.
+ */
 export const MAX_BODY_BYTES = 32 * 1024
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): Response {
@@ -36,7 +39,7 @@ function errorResponse(
   return json(status, { error: { code, message } }, extra)
 }
 
-/** A body over MAX_BODY_BYTES. Answered as invalid-argument, with HTTP 413. */
+/** A body over the handler's limit. Answered as invalid-argument, with HTTP 413. */
 class TooLarge extends ApiError {
   constructor() {
     super('invalid-argument', 'That request is too large.')
@@ -44,9 +47,9 @@ class TooLarge extends ApiError {
 }
 
 /** Reads the body as text, refusing it as soon as it passes the limit. */
-async function readBody(request: Request): Promise<string> {
+async function readBody(request: Request, limit: number): Promise<string> {
   const declared = Number(request.headers.get('content-length') ?? '0')
-  if (declared > MAX_BODY_BYTES) throw new TooLarge()
+  if (declared > limit) throw new TooLarge()
   if (!request.body) return ''
   const reader = request.body.getReader()
   const parts: Uint8Array[] = []
@@ -55,7 +58,7 @@ async function readBody(request: Request): Promise<string> {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       await reader.cancel()
       throw new TooLarge()
     }
@@ -92,7 +95,8 @@ export async function handleApi(name: string, request: Request): Promise<Respons
     if (!/^application\/json(;|$)/i.test(type)) {
       throw new ApiError('invalid-argument', 'Send the request as application/json.')
     }
-    const text = await readBody(request)
+    // The handler is known before the body is read, so its own limit applies from the first byte.
+    const text = await readBody(request, handler.maxBodyBytes ?? MAX_BODY_BYTES)
     let body: unknown
     try {
       body = JSON.parse(text)

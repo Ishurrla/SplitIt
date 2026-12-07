@@ -285,7 +285,74 @@ Short entries: what happened, what was tried, what was chosen and why. Newest at
   - `optimisticRepeatInstall: false` in `pnpm-workspace.yaml` makes every install check `node_modules` against the lockfile. The stale worktree then corrected itself in 1.4 s.
 - **Checked on the production path.** In a clean worktree of the commit, with stale `node_modules`, the frozen install switched to jwks-rsa 3.2.2 and `vercel build` traced `jwks-rsa@3.2.2` and `jose@4.15.9` into the function. The assembled function passed all 16 checks both with `--no-experimental-require-module` and with Node's defaults.
 - **Guard.** `server/lib/requireEsm.test.ts` (in `pnpm test`) loads `firebase-admin/app`, `auth`, `firestore` and `storage` in a Node process with `require()` of ES modules off. It fails with the old dependencies (`ERR_REQUIRE_ESM`) and passes with the override.
+  - Its very first run failed once with the override already installed, and the cause wasn't captured (only the pass/fail line was kept). Every run since has passed, including the full suites.
 - **Still untested here:** Vercel's own runtime wrapper. The flag reproduces its behaviour, but the live deploy is the real test.
+
+## Receipts
+
+### 36. Receipt photos live in Firestore, one document per expense, capped for the free quota
+
+- **Why not Storage.** Cloud Storage needs Blaze, and the project stays on Spark, so receipts went from "emulator only" to Firestore, where they work on the live site. Plan approved first: [receipts-plan.md](receipts-plan.md). Covers and avatars stay in Storage, emulator only.
+- **Shape.**
+  - The photo is its own document, `groups/{gid}/receipts/{eid}` (the expense's id), holding:
+    - `data`: Firestore Bytes, chosen over a base64 string, which is a third bigger stored; the request still carries base64 because JSON can't carry bytes;
+    - `mime`, `bytes`, `createdBy` and `createdAt`.
+  - The expense only carries `hasReceipt` and `receiptBytes`, so the ledger's live listener on the latest 500 expenses never downloads a photo.
+  - The app reads a receipt with one `getDoc` when it is opened, never through a listener, and doesn't cache it, so a replaced photo can't show as the old one.
+  - `data` is exempt from indexing (`fieldOverrides`), because nothing queries it. That exemption only takes effect on a real deploy; the emulator ignores indexes.
+- **Calls.** `saveReceipt` and `deleteReceipt` reuse `assertCanChange` from expense edits, so the rules are identical by construction: a member, the person who added the expense, and not once someone in it has left.
+  - `deleteExpense` deletes the receipt in its own transaction.
+  - The last member leaving deletes the group with `recursiveDelete`, receipts included, as the tests prove.
+  - Removing a member keeps their expenses, frozen, so their receipts stay with them; the tests check that no receipt is left without its expense.
+  - Activity logs `receipt.added`, which a replacement also logs, and `receipt.removed`, which you approved.
+- **Checks on the photo.**
+  - **Before decoding:** the base64 shape and length.
+  - **After decoding:** at most 260,000 bytes, and real JPEG markers (`FF D8 FF` at the start, `FF D9` at the end).
+  - **Metadata stripped** (`server/lib/jpeg.ts`, no new dependency), approved. The server walks the segments up to the image data and drops APP1 to APP15 and comments, so EXIF GPS can't be stored even by someone calling the API directly. A broken segment structure is refused.
+  - The sample canvas JPEG lost about 470 bytes this way. That was probably a colour profile; I didn't check which segment.
+- **Caps.**
+  - **100 per group:** counted by `receiptCount` on the group, kept in every receipt transaction like `expenseCount`, so the check needs no count query inside a transaction.
+  - **2,000 per project:** in a single locked counter document, `meta/usage`, approved. It exists because past Spark's 1 GiB Firestore refuses every write, money data included. Every receipt transaction reads and updates it, and the rules' catch-all keeps clients out.
+  - **When counts drop:** deleting a receipt or an expense with one lowers both counts. Deleting a group lowers the project count by the group's `receiptCount`, in the transaction that deletes the group.
+- **Race test and mutation check, repeated (as in 34).**
+  - **The race:** a group at 99 receipts, with two creators saving a receipt to two different expenses at the same moment. Exactly one succeeds, and the count ends at 100. Three rounds.
+  - **With the transaction replaced by plain reads and writes:** the race test failed on its first round with both receipts stored; the other 18 receipt tests passed.
+  - **With the transaction restored:** all pass.
+  - My first try at the mutation run left out the Storage emulator. The suite then didn't start at all, which proves nothing, so I reran it with all three emulators.
+- **Client.**
+  - **Shrinking happens when the photo is chosen** (1000 px at 0.72, then 800 at 0.6, then 640 at 0.5, until under 250,000 bytes), so the box can say how much it shrank, as in the prototype. If the last step is still over 260,000 bytes, the photo is refused in the browser rather than sent to be refused.
+  - **The prototype's fallback is dropped:** if the canvas fails, it keeps the original file, which can be a 10 MB PNG. Phone photos are drawn the right way up (`imageOrientation: 'from-image'`).
+  - **Save order:** expense first, then photo. If the photo fails, the expense stays saved, the photo waits in memory, and the row offers "Try again". A reload loses the waiting photo (approved); Edit can always add one.
+  - **Editing a saved receipt** shows "Receipt attached · N KB" with Replace and Remove, without loading the photo.
+  - **Previews:** data: URLs from a `FileReader` (`useBlobDataUrl`), not object URLs. They need no revoking, and the lint rule against setting state inside an effect caught my first version, which managed object URLs that way.
+- **Tests.**
+  - 19 API tests for receipts.
+  - Rules tests went from 126 to 141: new Firestore receipt tests, while the old Storage receipt tests became checks on the shared image rules, run against covers, and a check that `receipts/` in Storage is closed.
+  - 5 JPEG unit tests.
+  - Component tests for every receipt-box state and for "Try again".
+  - Ladder unit tests with a fake encoder.
+- **Browser, with Ada and Chi.** In the dark and light themes:
+  - **Adding:** an 8.5 MB PNG shrank to 80 KB and saved as expense then photo.
+  - **A forced network failure:** the expense was kept, the row showed "Try again", and the retry worked.
+  - **Editing:** remove, add from Edit, replace; the viewer showed the new photo.
+  - **Outsider (Chi):** refused on Tokyo's receipts by the rules, and by both receipt calls with a real JPEG.
+  - **Member who isn't the creator (Chi):** could view a receipt, but `saveReceipt` and `deleteReceipt` refused to change it.
+- **Seed.**
+  - Bayo attaches a receipt to "Fuel and tolls" through `saveReceipt`.
+  - The photo is `scripts/fixtures/sample-receipt.jpg`, the prototype's naira sample drawn at 3x in the browser (46 KB).
+  - DEMO.md and `pnpm demo` show the camera icon and the refused console reads.
+
+### 37. One body limit per call, and why the local API now reads the whole body first
+
+- **Per-call limit.** `defineHandler(fn, { maxBodyBytes })` attaches the limit to the handler, and `handleApi` looks the handler up before reading the body, so the limit applies from the first byte.
+  - Only `saveReceipt` sets one: 400 KB, since the base64 of a 260 KB photo is about 347 KB.
+  - Every other call keeps 32 KB.
+  - **Tests:** `saveReceipt` reads a 350 KB body and moves on to the sign-in check; `settleUp`, `saveExpense` and `deleteReceipt` refuse the same body with 413; `saveReceipt` refuses 410 KB with 413.
+- **A bug the browser found, which the tests didn't.** A body refused from its `Content-Length` was answered without being read. Node's `fetch` in the tests still got the 413. Chrome got "Failed to fetch": Node closed the connection while the browser was still uploading.
+  - **First fix, which failed:** a drain after the answer was blocked by the Web-stream wrapper (`Readable.toWeb`) pausing the request, and only ended on its 5-second time limit.
+  - **Final fix:** the local adapter (`server/http/node.ts`) reads the whole body, up to 8 MB, before calling `handleApi`, which is what Vercel does before calling a function. The handler's own limit still applies to it.
+  - **Result:** the browser now gets the 413 and its message in about 20 to 30 ms, and the transport tests still pass.
+  - The app itself never sends a body that size. This only affects what someone calling the API by hand would see.
 
 ## The three entries worth reading first
 

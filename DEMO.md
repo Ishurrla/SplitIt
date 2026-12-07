@@ -36,7 +36,7 @@ If your `.env.local` is older than the move to Vercel, add `VITE_STORAGE_UPLOADS
 | Bayo Lawal | `bayo@example.com` | `splitit-demo` | Lekki weekend, Tokyo spring   |
 | Chi Eze    | `chi@example.com`  | `splitit-demo` | Lekki weekend only (outsider) |
 
-- **Lekki weekend** is in naira (NGN, kobo). It has three expenses, including an uneven three-way split and a two-person split, and a partial payment from Chi to Ada.
+- **Lekki weekend** is in naira (NGN, kobo). It has three expenses, including an uneven three-way split and a two-person split, and a partial payment from Chi to Ada. "Fuel and tolls" has a receipt photo, added by Bayo.
 - **Tokyo spring** is in yen (JPY, no decimals), between Ada and Bayo.
 
 ## 2. Look around as a member
@@ -46,6 +46,7 @@ Open http://localhost:5173 and log in as Ada.
 - The **dashboard** shows naira and yen on separate lines. They are never added together.
 - **Lekki weekend** shows the ledger, where everyone stands, and the settle-up plan.
 - **Live updates:** open the same group as Bayo in a second browser (or a private window). Add an expense in one window and watch it appear in the other.
+- **Receipts:** "Fuel and tolls" has a camera icon. Open it: the photo is read from Firestore only now, when you open it, and the viewer says "Stored with this expense · 45 KB". Then add an expense with a photo of your own: the box says how much the browser shrank it ("Shrunk from 3.2 MB to 180 KB"). Only the person who added an expense can replace or remove its photo, from Edit.
 
 ## 3. Try to read a group you're not in
 
@@ -62,11 +63,14 @@ await __splitit.read('groups/TOKYO/expenses') // refused
 await __splitit.read('groups/TOKYO/members') // refused
 await __splitit.read('groups') // refused: you can't list every group
 await __splitit.create('groups/TOKYO/members/' + __splitit.whoAmI(), { role: 'owner' }) // refused: no adding yourself
+await __splitit.read('groups/TOKYO/receipts') // refused: receipt photos are members-only too
 
 await __splitit.read('groups/LEKKI') // allowed: Chi is a member
 await __splitit.write('groups/LEKKI', { ['balances.' + __splitit.whoAmI()]: 0 }) // refused: no wiping your own debt
 await __splitit.create('groups/LEKKI/expenses/fake', { title: 'x', amountMinor: 1 }) // refused: money only moves through the API
 await __splitit.remove('groups/LEKKI') // refused
+await __splitit.read('groups/LEKKI/receipts') // allowed: Chi can see Lekki's receipt photos
+await __splitit.create('groups/LEKKI/receipts/fake', { bytes: 1 }) // refused: photos only go in through saveReceipt
 ```
 
 `read` also logs the data when it is allowed. Paths with an even number of parts are documents; odd ones are collections.
@@ -85,4 +89,4 @@ Stop `pnpm emulators` first, because the test suites start their own emulators o
 pnpm test:rules
 ```
 
-This runs 126 checks against `firestore.rules` and `storage.rules`, including an outsider trying every collection, receipt and profile in someone else's group. Signed-out visitors get nothing, and even a group's owner can't write money data directly. It prints a pass/fail table at the end.
+This runs 141 checks against `firestore.rules` and `storage.rules`, including an outsider trying every collection, receipt and profile in someone else's group. Signed-out visitors get nothing, and even a group's owner can't write money data directly. It prints a pass/fail table at the end.

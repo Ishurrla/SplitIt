@@ -102,6 +102,34 @@ describe('requests', () => {
   })
 })
 
+describe('per-call body limits', () => {
+  // saveReceipt carries a photo (about 350 KB of base64 at most), so it alone accepts up to
+  // 400 KB; every other call keeps the 32 KB default (decision log 36).
+  const body = (size: number) =>
+    JSON.stringify({
+      data: { groupId: 'g', expenseId: 'x'.repeat(20), dataBase64: 'A'.repeat(size) },
+    })
+
+  it('saveReceipt reads a 350 KB body (and then wants a sign-in)', async () => {
+    const a = await post('saveReceipt', body(350_000))
+    expect(a.status).toBe(401)
+    expect(a.body.error?.code).toBe('unauthenticated')
+  })
+
+  it('every other call refuses the same 350 KB body with 413', async () => {
+    for (const name of ['settleUp', 'saveExpense', 'deleteReceipt']) {
+      const a = await post(name, body(350_000))
+      expect(a.status, name).toBe(413)
+    }
+  })
+
+  it('saveReceipt refuses a body over 400 KB with 413', async () => {
+    const a = await post('saveReceipt', body(410_000))
+    expect(a.status).toBe(413)
+    expect(a.body.error?.message).toMatch(/too large/)
+  })
+})
+
 describe('ID tokens', () => {
   it('a well-formed token for this project reaches the handler (the control for the tests below)', async () => {
     const a = await settle(await emulatorToken())

@@ -1,17 +1,17 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { collection, doc } from 'firebase/firestore'
 import { useState } from 'react'
-import { refreshGroup, useStorageUrl } from '../groups/queries'
+import { refreshGroup } from '../groups/queries'
 import type { Group, Member } from '../groups/types'
-import { callableErrorMessage, saveExpense } from '../lib/callables'
+import { callableErrorMessage, deleteReceipt, saveExpense, saveReceipt } from '../lib/callables'
 import { db } from '../lib/firebase'
-import { newPhotoName, resizeToJpeg } from '../lib/images'
+import { formatBytes } from '../lib/images'
 import { formatMinor } from '../lib/money'
-import { STORAGE_UPLOADS, uploadJpeg } from '../lib/uploads'
-import { Button } from '../ui/Button'
+import { blobToBase64 } from '../lib/receipts'
 import { Modal } from '../ui/Modal'
 import { useToast } from '../ui/toastContext'
 import { ExpenseForm, type ExpenseFormValues } from './ExpenseForm'
+import { clearPendingReceipt, setPendingReceipt } from './pendingReceipts'
 import type { Expense } from './types'
 
 interface ExpenseModalProps {
@@ -24,13 +24,13 @@ interface ExpenseModalProps {
 }
 
 /**
- * Add or edit an expense. A new expense gets its id here, before saving, so its receipt can be
- * uploaded to receipts/{groupId}/{expenseId}/ first; saveExpense then checks the photo is there.
+ * Add or edit an expense. The expense is saved first, then its receipt photo (decision log 36):
+ * if the photo fails, the expense stays saved, the photo waits in memory, and the ledger row offers
+ * "Try again". Nothing about the photo can lose the expense.
  */
 export function ExpenseModal({ group, members, me, expense, onClose }: ExpenseModalProps) {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const receipt = useStorageUrl(expense?.receiptPath ?? null)
   const [busy, setBusy] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
 
@@ -38,22 +38,6 @@ export function ExpenseModal({ group, members, me, expense, onClose }: ExpenseMo
     setBusy(true)
     setServerError(null)
     const expenseId = expense?.id ?? doc(collection(db, 'groups', group.id, 'expenses')).id
-    let receiptPath: string | null
-    try {
-      if (values.receipt.kind === 'new') {
-        const path = `receipts/${group.id}/${expenseId}/${newPhotoName()}`
-        await uploadJpeg(path, await resizeToJpeg(values.receipt.file))
-        receiptPath = path
-      } else {
-        receiptPath = values.receipt.kind === 'keep' ? (expense?.receiptPath ?? null) : null
-      }
-    } catch {
-      setServerError(
-        "The receipt photo didn't upload. Try again, or remove the photo and save without it.",
-      )
-      setBusy(false)
-      return
-    }
     try {
       await saveExpense({
         groupId: group.id,
@@ -62,19 +46,44 @@ export function ExpenseModal({ group, members, me, expense, onClose }: ExpenseMo
         amountMinor: values.amountMinor,
         paidBy: values.paidBy,
         splits: values.splits,
-        receiptPath,
       })
     } catch (e) {
       setServerError(callableErrorMessage(e))
       setBusy(false)
       return
     }
+
+    // The expense is saved. From here on the dialog closes whatever happens to the photo.
+    let photoNote = ''
+    const receipt = values.receipt
+    if (receipt.kind === 'new') {
+      try {
+        const { bytes } = await saveReceipt({
+          groupId: group.id,
+          expenseId,
+          dataBase64: await blobToBase64(receipt.blob),
+        })
+        clearPendingReceipt(group.id, expenseId)
+        photoNote = ` Receipt saved with it (${formatBytes(bytes)}).`
+      } catch (e) {
+        setPendingReceipt(group.id, expenseId, { blob: receipt.blob, bytes: receipt.after })
+        photoNote = ` But the photo didn't upload: ${callableErrorMessage(e)} Use "Try again" on the expense.`
+      }
+    } else if (receipt.kind === 'remove' && expense?.hasReceipt) {
+      try {
+        await deleteReceipt({ groupId: group.id, expenseId })
+        photoNote = ' Receipt removed.'
+      } catch (e) {
+        photoNote = ` But the photo wasn't removed: ${callableErrorMessage(e)} Edit it to try again.`
+      }
+    }
+
     await refreshGroup(queryClient, group.id)
     onClose()
     toast(
-      expense
+      (expense
         ? `Updated ${values.title}.`
-        : `Added ${values.title}, ${formatMinor(values.amountMinor, group.currency)}.`,
+        : `Added ${values.title}, ${formatMinor(values.amountMinor, group.currency)}.`) + photoNote,
     )
   }
 
@@ -95,42 +104,27 @@ export function ExpenseModal({ group, members, me, expense, onClose }: ExpenseMo
       }
       onClose={onClose}
     >
-      {STORAGE_UPLOADS && expense?.receiptPath && receipt.isPending ? (
-        // Wait for the photo, or the form would open without it and saving would remove it.
-        <p className="mt-6 text-muted">Loading the expense…</p>
-      ) : STORAGE_UPLOADS && expense?.receiptPath && receipt.isError ? (
-        <div className="mt-6">
-          <p className="text-red">
-            Couldn&apos;t load the receipt photo, so editing is paused to keep it safe.
-          </p>
-          <Button className="mt-3" onClick={() => void receipt.refetch()}>
-            Try again
-          </Button>
-        </div>
-      ) : (
-        <ExpenseForm
-          currency={group.currency}
-          members={formMembers}
-          me={me}
-          receipts={STORAGE_UPLOADS}
-          initial={
-            expense
-              ? {
-                  title: expense.title,
-                  amountMinor: expense.amountMinor,
-                  paidBy: expense.paidBy,
-                  splits: expense.splits,
-                  receiptUrl: receipt.data ?? null,
-                }
-              : undefined
-          }
-          submitLabel={expense ? 'Save changes' : 'Add expense'}
-          busy={busy}
-          serverError={serverError}
-          onSubmit={(v) => void onSubmit(v)}
-          onCancel={onClose}
-        />
-      )}
+      <ExpenseForm
+        currency={group.currency}
+        members={formMembers}
+        me={me}
+        initial={
+          expense
+            ? {
+                title: expense.title,
+                amountMinor: expense.amountMinor,
+                paidBy: expense.paidBy,
+                splits: expense.splits,
+                receiptBytes: expense.hasReceipt ? (expense.receiptBytes ?? 0) : null,
+              }
+            : undefined
+        }
+        submitLabel={expense ? 'Save changes' : 'Add expense'}
+        busy={busy}
+        serverError={serverError}
+        onSubmit={(v) => void onSubmit(v)}
+        onCancel={onClose}
+      />
     </Modal>
   )
 }

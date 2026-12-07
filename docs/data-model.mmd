@@ -23,6 +23,7 @@ erDiagram
     map balances "uid to integer minor units, sums to 0"
     map pastMembers "uid to name, for people who left"
     int expenseCount "kept by saveExpense and deleteExpense"
+    int receiptCount "kept by saveReceipt, deleteReceipt, deleteExpense"
     timestamp createdAt
   }
 
@@ -43,7 +44,8 @@ erDiagram
     string createdBy FK "users.uid, only editor"
     map splits "uid to integer, sums to amountMinor"
     array splitUserIds "keys of splits"
-    string receiptPath "receipts/{gid}/{eid}/... or null"
+    bool hasReceipt "a photo in receipts/{eid}"
+    int receiptBytes "size of that photo, 0 if none"
     timestamp createdAt
     timestamp updatedAt
   }
@@ -65,6 +67,19 @@ erDiagram
     timestamp createdAt
   }
 
+  receipts["groups/{gid}/receipts/{eid}"] {
+    string eid PK, FK "document id = expenses.eid"
+    bytes data "the JPEG, at most 260,000 bytes"
+    string mime "image/jpeg"
+    int bytes "size of data"
+    string createdBy FK "users.uid, who added the expense"
+    timestamp createdAt
+  }
+
+  usage["meta/usage"] {
+    int receipts "in the whole project, at most 2,000"
+  }
+
   invites["invites/{token}"] {
     string token PK "random, unguessable"
     string groupId FK "groups.gid"
@@ -77,6 +92,7 @@ erDiagram
 
   groups ||--|{ members : "has"
   groups ||--o{ expenses : "contains"
+  expenses ||--o| receipts : "has at most one"
   groups ||--o{ payments : "contains"
   groups ||--o{ activity : "logs"
   groups ||--o{ invites : "invited by"

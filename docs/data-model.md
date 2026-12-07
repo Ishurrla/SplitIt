@@ -4,7 +4,7 @@ Cloud Firestore, region `europe-west1`. A PNG of the diagram for printing is in 
 
 ## Three ideas behind the model
 
-1. **Almost everything lives under a group.** Expenses, payments, members and activity are subcollections of `groups/{gid}`. One rule check, "is there a member document for me in this group?", protects all of them.
+1. **Almost everything lives under a group.** Expenses, receipts, payments, members and activity are subcollections of `groups/{gid}`. One rule check, "is there a member document for me in this group?", protects all of them.
 2. **Clients read, the API writes.** The browser may write only its own `users/{uid}` document. Every change to a group (creating it, joining, adding an expense, recording a payment) goes through the API (`POST /api/<name>`, code in `server/`; these were callable Cloud Functions until decision log 34). Each call uses the Admin SDK and does all its checks inside one transaction.
 3. **Money is whole numbers.** Every amount is an integer in the currency's smallest unit: kobo, cents, pence, or yen (yen has no smaller unit). There are no floats anywhere. Each group has a single currency, and amounts in different currencies are never added together.
 
@@ -34,6 +34,7 @@ erDiagram
     map balances "uid to integer minor units, sums to 0"
     map pastMembers "uid to name, for people who left"
     int expenseCount "kept by saveExpense and deleteExpense"
+    int receiptCount "kept by saveReceipt, deleteReceipt, deleteExpense"
     timestamp createdAt
   }
 
@@ -54,7 +55,8 @@ erDiagram
     string createdBy FK "users.uid, only editor"
     map splits "uid to integer, sums to amountMinor"
     array splitUserIds "keys of splits"
-    string receiptPath "receipts/{gid}/{eid}/... or null"
+    bool hasReceipt "a photo in receipts/{eid}"
+    int receiptBytes "size of that photo, 0 if none"
     timestamp createdAt
     timestamp updatedAt
   }
@@ -76,6 +78,19 @@ erDiagram
     timestamp createdAt
   }
 
+  receipts["groups/{gid}/receipts/{eid}"] {
+    string eid PK, FK "document id = expenses.eid"
+    bytes data "the JPEG, at most 260,000 bytes"
+    string mime "image/jpeg"
+    int bytes "size of data"
+    string createdBy FK "users.uid, who added the expense"
+    timestamp createdAt
+  }
+
+  usage["meta/usage"] {
+    int receipts "in the whole project, at most 2,000"
+  }
+
   invites["invites/{token}"] {
     string token PK "random, unguessable"
     string groupId FK "groups.gid"
@@ -88,6 +103,7 @@ erDiagram
 
   groups ||--|{ members : "has"
   groups ||--o{ expenses : "contains"
+  expenses ||--o| receipts : "has at most one"
   groups ||--o{ payments : "contains"
   groups ||--o{ activity : "logs"
   groups ||--o{ invites : "invited by"
@@ -103,26 +119,27 @@ erDiagram
 
 "API only" means no browser can write it directly, not even the group owner. The rules deny the write. The API writes it with the Admin SDK after verifying the caller's ID token and checking the request.
 
-| Collection                    | Who can read                                       | Who can write                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users/{uid}`                 | Only you.                                          | You create it on first sign-in (`email` and `photoURL` must match your sign-in; no uploaded photo yet). Afterwards you can change `defaultCurrency` and `weeklyReminders` directly. `displayName` and `photoPath` change only through the `updateProfile` call, because they are copied onto your member documents. `email`, `photoURL` and `createdAt` never change. |
-| `groups/{gid}`                | Members of the group (your uid is in `memberIds`). | API only: `createGroup`, `updateGroup` (owner: name and cover, never the currency), and the membership calls. `balances` changes only inside the expense and payment calls, in the same transaction as the expense or payment.                                                                                                                                        |
-| `groups/{gid}/members/{uid}`  | Members of the same group.                         | API only: `createGroup`, `acceptInvite`, `leaveGroup`, `removeMember`, and `updateProfile` for the copied name and photo. A client writing here could promote itself to owner.                                                                                                                                                                                        |
-| `groups/{gid}/expenses/{eid}` | Members of the group.                              | API only: `saveExpense`, `deleteExpense`. Each checks that you are a member, the payer and everyone in the split are members, and the splits add up exactly to the amount. Only the person who created an expense can edit or delete it.                                                                                                                              |
-| `groups/{gid}/payments/{pid}` | Members of the group.                              | API only: `recordPayment`, called by the payer or the receiver. It can't be more than the payer owes or the receiver is owed at that moment, and it is never edited or deleted.                                                                                                                                                                                       |
-| `groups/{gid}/activity/{aid}` | Members of the group.                              | API only. Written in the same transaction as the change it describes.                                                                                                                                                                                                                                                                                                 |
-| `invites/{token}`             | The group's owner, to list pending invites.        | API only: `createInvite` (any member), `acceptInvite`. People opening a link never read this collection; the join screen calls `invitePreview(token)`, which returns only the group name, the inviter's name and whether the invite works for you.                                                                                                                    |
-| Anything else                 | Nobody.                                            | Nobody (default deny).                                                                                                                                                                                                                                                                                                                                                |
+| Collection                    | Who can read                                                                             | Who can write                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users/{uid}`                 | Only you.                                                                                | You create it on first sign-in (`email` and `photoURL` must match your sign-in; no uploaded photo yet). Afterwards you can change `defaultCurrency` and `weeklyReminders` directly. `displayName` and `photoPath` change only through the `updateProfile` call, because they are copied onto your member documents. `email`, `photoURL` and `createdAt` never change. |
+| `groups/{gid}`                | Members of the group (your uid is in `memberIds`).                                       | API only: `createGroup`, `updateGroup` (owner: name and cover, never the currency), and the membership calls. `balances` changes only inside the expense and payment calls, in the same transaction as the expense or payment.                                                                                                                                        |
+| `groups/{gid}/members/{uid}`  | Members of the same group.                                                               | API only: `createGroup`, `acceptInvite`, `leaveGroup`, `removeMember`, and `updateProfile` for the copied name and photo. A client writing here could promote itself to owner.                                                                                                                                                                                        |
+| `groups/{gid}/expenses/{eid}` | Members of the group.                                                                    | API only: `saveExpense`, `deleteExpense`. Each checks that you are a member, the payer and everyone in the split are members, and the splits add up exactly to the amount. Only the person who created an expense can edit or delete it.                                                                                                                              |
+| `groups/{gid}/payments/{pid}` | Members of the group.                                                                    | API only: `recordPayment`, called by the payer or the receiver. It can't be more than the payer owes or the receiver is owed at that moment, and it is never edited or deleted.                                                                                                                                                                                       |
+| `groups/{gid}/receipts/{eid}` | Members of the group, one at a time when a receipt is opened (never through a listener). | API only: `saveReceipt` and `deleteReceipt` (the person who added the expense, not when it is frozen) and `deleteExpense`. The photo is a Bytes field of at most 260,000 bytes with its metadata removed. The expense only carries `hasReceipt` and `receiptBytes`, so the ledger's listener never downloads photos.                                                  |
+| `meta/usage`                  | Nobody.                                                                                  | API only: the project-wide receipt count, kept in each receipt transaction so photos can't fill Spark's free 1 GiB.                                                                                                                                                                                                                                                   |
+| `groups/{gid}/activity/{aid}` | Members of the group.                                                                    | API only. Written in the same transaction as the change it describes.                                                                                                                                                                                                                                                                                                 |
+| `invites/{token}`             | The group's owner, to list pending invites.                                              | API only: `createInvite` (any member), `acceptInvite`. People opening a link never read this collection; the join screen calls `invitePreview(token)`, which returns only the group name, the inviter's name and whether the invite works for you.                                                                                                                    |
+| Anything else                 | Nobody.                                                                                  | Nobody (default deny).                                                                                                                                                                                                                                                                                                                                                |
 
 Signed-out visitors can read nothing in Firestore.
 
 ### Files (Cloud Storage)
 
-| Path                          | Who can read          | Who can write                                                                              |
-| ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------ |
-| `receipts/{gid}/{eid}/{file}` | Members of the group. | Members of the group. JPEG, PNG or WebP only, under 5 MB. Deleted only by `deleteExpense`. |
-| `avatars/{uid}/{file}`        | Anyone.               | Only you, in your own folder. Image, under 5 MB.                                           |
-| `covers/{gid}/{file}`         | Members of the group. | The group's owner. Image, under 5 MB.                                                      |
+| Path                   | Who can read          | Who can write                                    |
+| ---------------------- | --------------------- | ------------------------------------------------ |
+| `avatars/{uid}/{file}` | Anyone.               | Only you, in your own folder. Image, under 5 MB. |
+| `covers/{gid}/{file}`  | Members of the group. | The group's owner. Image, under 5 MB.            |
 
 ## Notes for the review
 

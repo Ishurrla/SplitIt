@@ -4,7 +4,8 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
 import { afterAll, beforeAll, describe, it } from 'vitest'
-import { A, B, C, EMAIL, G1, G2, createWorld, serverTime } from './world'
+import firebase from 'firebase/compat/app'
+import { A, B, C, EMAIL, G1, G2, RECEIPT, createWorld, serverTime } from './world'
 
 let env: RulesTestEnvironment
 
@@ -28,7 +29,8 @@ const fakeExpense = {
   createdBy: A,
   splits: { [A]: 500 },
   splitUserIds: [A],
-  receiptPath: null,
+  hasReceipt: false,
+  receiptBytes: 0,
 }
 const fakePayment = { from: C, to: A, amountMinor: 500, createdBy: A }
 
@@ -298,4 +300,48 @@ describe('users/{uid}: editing your own profile', () => {
   it('cannot overwrite the whole document with set()', () =>
     assertFails(as(A).doc(`users/${A}`).set({ defaultCurrency: 'USD' })))
   it('cannot delete their profile', () => assertFails(as(A).doc(`users/${A}`).delete()))
+})
+
+// ---------- receipts (decision log 36) ----------
+
+const fakeReceipt = () => ({
+  data: firebase.firestore.Blob.fromUint8Array(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])),
+  mime: 'image/jpeg',
+  bytes: 4,
+  createdBy: A,
+  createdAt: serverTime(),
+})
+
+describe('groups/{gid}/receipts/{eid}: reading', () => {
+  it('A (who added it) can read the receipt', () => assertSucceeds(as(A).doc(RECEIPT).get()))
+  it('C (member) can read the receipt', () => assertSucceeds(as(C).doc(RECEIPT).get()))
+  it("C (member) can list the group's receipts", () =>
+    assertSucceeds(as(C).collection(`groups/${G1}/receipts`).get()))
+  it("B (outsider) cannot read A's receipt", () => assertFails(as(B).doc(RECEIPT).get()))
+  it("B (outsider) cannot list A's group's receipts", () =>
+    assertFails(as(B).collection(`groups/${G1}/receipts`).get()))
+  it('signed-out visitor cannot read a receipt', () => assertFails(signedOut().doc(RECEIPT).get()))
+  it('signed-out visitor cannot list receipts', () =>
+    assertFails(signedOut().collection(`groups/${G1}/receipts`).get()))
+})
+
+describe('groups/{gid}/receipts/{eid}: nobody writes directly (saveReceipt does)', () => {
+  it('A (who added the expense) cannot create a receipt', () =>
+    assertFails(as(A).doc(`groups/${G1}/receipts/e2`).set(fakeReceipt())))
+  it('A cannot replace their own receipt', () => assertFails(as(A).doc(RECEIPT).set(fakeReceipt())))
+  it('A cannot change its size', () => assertFails(as(A).doc(RECEIPT).update({ bytes: 1 })))
+  it('A cannot delete it', () => assertFails(as(A).doc(RECEIPT).delete()))
+  it('C (member) cannot create a receipt', () =>
+    assertFails(as(C).doc(`groups/${G1}/receipts/e3`).set(fakeReceipt())))
+  it("C (member) cannot replace A's receipt", () =>
+    assertFails(as(C).doc(RECEIPT).set(fakeReceipt())))
+  it("C (member) cannot delete A's receipt", () => assertFails(as(C).doc(RECEIPT).delete()))
+  it("B (outsider) cannot write into A's group's receipts", () =>
+    assertFails(as(B).doc(`groups/${G1}/receipts/e4`).set(fakeReceipt())))
+  it('signed-out visitor cannot write a receipt', () =>
+    assertFails(signedOut().doc(`groups/${G1}/receipts/e5`).set(fakeReceipt())))
+  it("nobody can read or write the project's usage counter", () =>
+    assertFails(as(A).doc('meta/usage').get()))
+  it('not even to lower the receipt count', () =>
+    assertFails(as(A).doc('meta/usage').set({ receipts: 0 })))
 })

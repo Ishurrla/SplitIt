@@ -11,6 +11,8 @@ import type {
   RecordPaymentResult,
   SaveExpenseInput,
   SaveExpenseResult,
+  SaveReceiptInput,
+  SaveReceiptResult,
   SettleUpResult,
   SpendingByMonthResult,
   UpdateGroupInput,
@@ -32,6 +34,8 @@ interface Callables {
   removeMember: [{ groupId: string; uid: string }, { ok: true }]
   saveExpense: [SaveExpenseInput, SaveExpenseResult]
   deleteExpense: [{ groupId: string; expenseId: string }, { ok: true }]
+  saveReceipt: [SaveReceiptInput, SaveReceiptResult]
+  deleteReceipt: [{ groupId: string; expenseId: string }, { ok: true }]
   settleUp: [{ groupId: string }, SettleUpResult]
   recordPayment: [RecordPaymentInput, RecordPaymentResult]
   recomputeBalances: [{ groupId: string }, RecomputeBalancesResult]
@@ -56,6 +60,8 @@ export const leaveGroup = callable('leaveGroup')
 export const removeMember = callable('removeMember')
 export const saveExpense = callable('saveExpense')
 export const deleteExpense = callable('deleteExpense')
+export const saveReceipt = callable('saveReceipt')
+export const deleteReceipt = callable('deleteReceipt')
 export const settleUp = callable('settleUp')
 export const recordPayment = callable('recordPayment')
 export const recomputeBalances = callable('recomputeBalances')

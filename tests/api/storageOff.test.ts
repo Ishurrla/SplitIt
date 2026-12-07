@@ -9,10 +9,12 @@ import {
   useEmulators,
   type TestClient,
 } from './harness'
-import { newId, save, setupGroup } from './scenario'
+import { base64, jpeg } from './jpeg'
+import { save, setupGroup } from './scenario'
 
 // The live site has no Storage (it needs the paid plan). The server turns Storage off when
-// FIREBASE_STORAGE_EMULATOR_HOST is not set: photo paths are refused and no file is ever touched.
+// FIREBASE_STORAGE_EMULATOR_HOST is not set: cover and profile photo paths are refused and no file
+// is ever touched. Receipts live in Firestore (decision log 36), so they work either way.
 // The test puts files in the Storage emulator directly, then checks they are left alone.
 useEmulators()
 
@@ -35,22 +37,8 @@ async function pair() {
 }
 
 describe('with Storage off', () => {
-  it('refuses a receipt, a cover photo or a profile photo, even one that exists', async () => {
-    const { groupId, a, b } = await pair()
-    const expenseId = newId()
-    const receipt = `receipts/${groupId}/${expenseId}/r.jpg`
-    await putFile(receipt)
-    await expectCode(
-      save(a, groupId, {
-        expenseId,
-        amountMinor: 100,
-        paidBy: a.uid,
-        splits: { [a.uid]: 50, [b.uid]: 50 },
-        receiptPath: receipt,
-      }),
-      'failed-precondition',
-      NOT_HERE,
-    )
+  it('refuses a cover photo or a profile photo, even one that exists', async () => {
+    const { groupId, a } = await pair()
     await putFile(`covers/${groupId}/c.jpg`)
     await expectCode(
       a.call('updateGroup', { groupId, coverPath: `covers/${groupId}/c.jpg` }),
@@ -65,18 +53,19 @@ describe('with Storage off', () => {
     )
   })
 
-  it('everything without photos still works, and deleting an expense leaves files alone', async () => {
+  it('expenses and their receipts (in Firestore) still work, start to finish', async () => {
     const { groupId, a, b } = await pair()
     const { expenseId } = await save(a, groupId, {
       amountMinor: 100,
       paidBy: a.uid,
       splits: { [a.uid]: 50, [b.uid]: 50 },
     })
-    // A file that the cleanup would delete if Storage were on.
-    const leftover = `receipts/${groupId}/${expenseId}/old.jpg`
-    await putFile(leftover)
+    await expect(
+      a.call('saveReceipt', { groupId, expenseId, dataBase64: base64(jpeg()) }),
+    ).resolves.toMatchObject({ replaced: false })
+    expect(await read(`groups/${groupId}/receipts/${expenseId}`)).toBeDefined()
     await expect(a.call('deleteExpense', { groupId, expenseId })).resolves.toEqual({ ok: true })
-    expect(await fileExists(leftover)).toBe(true)
+    expect(await read(`groups/${groupId}/receipts/${expenseId}`)).toBeUndefined()
 
     await expect(a.call('updateGroup', { groupId, coverPath: null })).resolves.toEqual({ ok: true })
   })

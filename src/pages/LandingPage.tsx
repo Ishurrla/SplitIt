@@ -194,8 +194,8 @@ export function LandingPage() {
           {signedIn ? 'Open SplitIt' : 'Get started free'}
         </Link>
         <p className="basis-full">
-          Receipt and photo uploads only run in the local emulator version, and the weekly reminder
-          email isn&apos;t built yet.{' '}
+          Cover and profile photo uploads only run in the local emulator version, and the weekly
+          reminder email isn&apos;t built yet.{' '}
           <a href={README_URL} className="underline underline-offset-4 hover:text-ink">
             How SplitIt is built
           </a>

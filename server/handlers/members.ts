@@ -12,6 +12,7 @@ import {
   type MemberDoc,
 } from '../lib/groups.js'
 import { groupIdInput, removeMemberInput, type LeaveGroupResult } from '../shared/schemas.js'
+import { usageRef } from './expenses.js'
 
 /**
  * Takes someone out of a group: deletes their member document (which ends their read access,
@@ -35,7 +36,10 @@ function balanceOf(group: GroupDoc, uid: string): number {
   return group.balances[uid] ?? 0
 }
 
-/** Deletes a group nobody is in any more: its documents, its invites and its files. */
+/**
+ * Deletes a group nobody is in any more: its documents (expenses, receipts and every other
+ * subcollection, through recursiveDelete), its invites, and its cover photo on the emulators.
+ */
 async function deleteGroupData(gid: string) {
   const db = getFirestore()
   await db.recursiveDelete(groupRef(gid))
@@ -44,7 +48,7 @@ async function deleteGroupData(gid: string) {
   if (!storageEnabled()) return
   const files = bucket()
   await Promise.all(
-    [`covers/${gid}/`, `receipts/${gid}/`].map((prefix) =>
+    [`covers/${gid}/`].map((prefix) =>
       files.deleteFiles({ prefix }).catch((error: unknown) => {
         logger.warn('Could not delete group files', { prefix, error })
       }),
@@ -77,6 +81,12 @@ export const leaveGroup = defineHandler<LeaveGroupResult>(async (request) => {
     if (group.memberIds.length <= 1 || others.length === 0) {
       tx.delete(memberRef(groupId, uid))
       tx.delete(groupRef(groupId))
+      // Its receipts go with the group (deleteGroupData), so they stop counting towards the
+      // project-wide cap here, in the transaction that deletes the group.
+      const receipts = group.receiptCount ?? 0
+      if (receipts > 0) {
+        tx.set(usageRef(), { receipts: FieldValue.increment(-receipts) }, { merge: true })
+      }
       return true
     }
     if (role === 'owner') {

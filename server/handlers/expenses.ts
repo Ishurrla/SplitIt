@@ -3,7 +3,6 @@ import { logger } from '../lib/log.js'
 import { rebalance, peopleIn, total, type ExpenseMoney } from '../lib/balances.js'
 import { ApiError } from '../lib/errors.js'
 import { defineHandler, parseInput, requireAuth } from '../lib/request.js'
-import { bucket, requireStorage, storageEnabled } from '../lib/storage.js'
 import {
   addActivity,
   groupRef,
@@ -15,17 +14,28 @@ import {
 import { deleteExpenseInput, saveExpenseInput, type SaveExpenseResult } from '../shared/schemas.js'
 
 /** groups/{gid}/expenses/{eid} as stored. */
-interface ExpenseDoc extends ExpenseMoney {
+export interface ExpenseDoc extends ExpenseMoney {
   title: string
   createdBy: string
   /** Keys of splits, so expenses can be queried by person. */
   splitUserIds: string[]
-  receiptPath: string | null
+  /**
+   * Whether groups/{gid}/receipts/{eid} exists, and its size. Only these small fields live on the
+   * expense, so the ledger's live listener never downloads photos (decision log 36). Kept by
+   * saveReceipt and deleteReceipt; missing on older expenses, which means no receipt.
+   */
+  hasReceipt?: boolean
+  receiptBytes?: number
   createdAt: FieldValue
   updatedAt: FieldValue
 }
 
-const expenseRef = (gid: string, eid: string) => groupRef(gid).collection('expenses').doc(eid)
+export const expenseRef = (gid: string, eid: string) =>
+  groupRef(gid).collection('expenses').doc(eid)
+export const receiptRef = (gid: string, eid: string) =>
+  groupRef(gid).collection('receipts').doc(eid)
+/** Project-wide counters; no client can read or write them (the rules' catch-all). */
+export const usageRef = () => getFirestore().doc('meta/usage')
 
 /** A name for someone in this group or who used to be. */
 async function nameOf(tx: Transaction, gid: string, group: GroupDoc, uid: string): Promise<string> {
@@ -40,7 +50,7 @@ async function nameOf(tx: Transaction, gid: string, group: GroupDoc, uid: string
  * and not once someone in it has left (their balance is gone, so it could never be settled).
  * All reads; call before any write in the transaction.
  */
-async function assertCanChange(
+export async function assertCanChange(
   tx: Transaction,
   gid: string,
   group: GroupDoc,
@@ -72,40 +82,6 @@ function assertBalanced(balances: Record<string, number>) {
   }
 }
 
-async function assertReceipt(gid: string, eid: string, path: string) {
-  requireStorage()
-  const parts = path.split('/')
-  if (
-    parts.length !== 4 ||
-    parts[0] !== 'receipts' ||
-    parts[1] !== gid ||
-    parts[2] !== eid ||
-    !parts[3]
-  ) {
-    throw new ApiError(
-      'invalid-argument',
-      `receiptPath: Upload the photo to receipts/${gid}/${eid}/ first.`,
-    )
-  }
-  const [exists] = await bucket().file(path).exists()
-  if (!exists) {
-    throw new ApiError(
-      'failed-precondition',
-      'The receipt photo has not finished uploading. Add it again, then save.',
-    )
-  }
-}
-
-async function deleteFileQuietly(path: string) {
-  if (!storageEnabled()) return
-  await bucket()
-    .file(path)
-    .delete({ ignoreNotFound: true })
-    .catch((error: unknown) => {
-      logger.warn('Could not delete old receipt', { path, error })
-    })
-}
-
 /**
  * Adds an expense, or edits one you added. In one transaction: checks you are a member, that the
  * payer and everyone in the split are members, that the splits add up to the amount (the schema),
@@ -115,7 +91,6 @@ export const saveExpense = defineHandler<SaveExpenseResult>(async (request) => {
   const uid = requireAuth(request)
   const input = parseInput(saveExpenseInput, request.data)
   const { groupId, expenseId } = input
-  if (input.receiptPath !== null) await assertReceipt(groupId, expenseId, input.receiptPath)
 
   const after: ExpenseMoney = {
     amountMinor: input.amountMinor,
@@ -152,7 +127,6 @@ export const saveExpense = defineHandler<SaveExpenseResult>(async (request) => {
       paidBy: input.paidBy,
       splits: input.splits,
       splitUserIds: Object.keys(input.splits),
-      receiptPath: input.receiptPath,
       updatedAt: FieldValue.serverTimestamp(),
     }
     const activity = { title: input.title, amountMinor: input.amountMinor, expenseId }
@@ -163,6 +137,9 @@ export const saveExpense = defineHandler<SaveExpenseResult>(async (request) => {
     } else {
       const doc: ExpenseDoc = {
         ...fields,
+        // An edit leaves these alone: the receipt has its own calls (receipts.ts).
+        hasReceipt: false,
+        receiptBytes: 0,
         createdBy: uid,
         createdAt: FieldValue.serverTimestamp(),
       }
@@ -170,15 +147,16 @@ export const saveExpense = defineHandler<SaveExpenseResult>(async (request) => {
       tx.update(groupRef(groupId), { balances, expenseCount: FieldValue.increment(1) })
       addActivity(tx, groupId, uid, 'expense.added', activity)
     }
-    return { created: !old, oldReceipt: old?.receiptPath ?? null }
+    return { created: !old }
   })
 
-  if (result.oldReceipt && result.oldReceipt !== input.receiptPath)
-    await deleteFileQuietly(result.oldReceipt)
   return { expenseId, created: result.created }
 })
 
-/** Deletes an expense you added, taking exactly its effect back out of the balances. */
+/**
+ * Deletes an expense you added, taking exactly its effect back out of the balances. Its receipt,
+ * if it has one, goes in the same transaction, so no receipt is ever left without its expense.
+ */
 export const deleteExpense = defineHandler<{ ok: true }>(async (request) => {
   const uid = requireAuth(request)
   const { groupId, expenseId } = parseInput(deleteExpenseInput, request.data)
@@ -194,20 +172,22 @@ export const deleteExpense = defineHandler<{ ok: true }>(async (request) => {
     const balances = rebalance(group.balances, old, null)
     assertBalanced(balances)
     tx.delete(ref)
-    tx.update(groupRef(groupId), { balances, expenseCount: FieldValue.increment(-1) })
+    if (old.hasReceipt) {
+      tx.delete(receiptRef(groupId, expenseId))
+      tx.update(groupRef(groupId), {
+        balances,
+        expenseCount: FieldValue.increment(-1),
+        receiptCount: FieldValue.increment(-1),
+      })
+      tx.set(usageRef(), { receipts: FieldValue.increment(-1) }, { merge: true })
+    } else {
+      tx.update(groupRef(groupId), { balances, expenseCount: FieldValue.increment(-1) })
+    }
     addActivity(tx, groupId, uid, 'expense.deleted', {
       title: old.title,
       amountMinor: old.amountMinor,
       expenseId,
     })
   })
-
-  if (storageEnabled()) {
-    await bucket()
-      .deleteFiles({ prefix: `receipts/${groupId}/${expenseId}/` })
-      .catch((error: unknown) => {
-        logger.warn('Could not delete receipt files', { groupId, expenseId, error })
-      })
-  }
   return { ok: true }
 })

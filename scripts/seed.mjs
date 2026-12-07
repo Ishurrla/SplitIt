@@ -23,7 +23,7 @@ import {
   setDoc,
   terminate,
 } from 'firebase/firestore'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const PROJECT = 'demo-splitit'
 const HOST = '127.0.0.1'
@@ -147,15 +147,9 @@ function equally(amountMinor, people) {
 }
 
 async function expense(groupId, by, title, amountMinor, splits) {
-  await by.call('saveExpense', {
-    groupId,
-    expenseId: newExpenseId(),
-    title,
-    amountMinor,
-    paidBy: by.uid,
-    splits,
-    receiptPath: null,
-  })
+  const expenseId = newExpenseId()
+  await by.call('saveExpense', { groupId, expenseId, title, amountMinor, paidBy: by.uid, splits })
+  return expenseId
 }
 
 // ---------- run ----------
@@ -178,7 +172,15 @@ await bayo.call('acceptInvite', { token: lekkiLink })
 await chi.call('acceptInvite', { token: lekkiLink })
 const everyone = [ada, bayo, chi]
 await expense(lekki, ada, 'Beach house, two nights', 15_000_000, equally(15_000_000, everyone)) // ₦150,000.00
-await expense(lekki, bayo, 'Fuel and tolls', 2_500_000, equally(2_500_000, everyone)) // ₦25,000.00, uneven by 1 kobo
+const fuel = await expense(lekki, bayo, 'Fuel and tolls', 2_500_000, equally(2_500_000, everyone)) // ₦25,000.00, uneven by 1 kobo
+// Bayo, who added it, attaches a receipt photo (stored in Firestore, decision log 36).
+await bayo.call('saveReceipt', {
+  groupId: lekki,
+  expenseId: fuel,
+  dataBase64: readFileSync(new URL('./fixtures/sample-receipt.jpg', import.meta.url)).toString(
+    'base64',
+  ),
+})
 await expense(lekki, chi, 'Suya and drinks', 1_845_050, equally(1_845_050, [ada, chi])) // ₦18,450.50, two people
 await chi.call('recordPayment', {
   groupId: lekki,
@@ -241,6 +243,7 @@ console.table([
 console.log('Balances in minor units (kobo for NGN, yen for JPY; above zero is owed money):')
 console.log('  Lekki weekend:', lekkiBalances)
 console.log('  Tokyo spring: ', tokyoBalances)
+console.log('\n"Fuel and tolls" in Lekki weekend has a receipt photo, added by Bayo (camera icon).')
 console.log(
   `\nChi is not in Tokyo spring. Sign in as chi@example.com and open its URL (see DEMO.md).`,
 )

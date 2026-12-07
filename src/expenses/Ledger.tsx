@@ -1,15 +1,19 @@
+import { useQuery } from '@tanstack/react-query'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { personName, type People } from '../groups/people'
 import { SignedAmount } from '../groups/SignedAmount'
-import { useStorageUrl } from '../groups/queries'
-import { STORAGE_UPLOADS } from '../lib/uploads'
 import type { Group } from '../groups/types'
+import { formatBytes } from '../lib/images'
+import { loadReceipt } from '../lib/receipts'
+import { useBlobDataUrl } from '../lib/useBlobDataUrl'
 import { formatMinor, type CurrencyCode } from '../lib/money'
 import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Modal } from '../ui/Modal'
 import { paymentEffect, type Payment } from '../payments/types'
+import { getPendingReceipt, usePendingReceipts } from './pendingReceipts'
+import { ReceiptRetry } from './ReceiptRetry'
 import { myEffect, peopleInExpense, type Expense } from './types'
 
 interface LedgerProps {
@@ -58,6 +62,7 @@ export function Ledger({
     if (focusId) document.getElementById(`expense-${focusId}`)?.scrollIntoView({ block: 'center' })
   }, [focusId])
   const [viewing, setViewing] = useState<Expense | null>(null)
+  usePendingReceipts() // re-render when a photo upload fails or is retried
   const currency = group.currency
   const totalSpent = expenses.reduce((sum, e) => sum + e.amountMinor, 0)
   const rows: Row[] = [
@@ -130,7 +135,7 @@ export function Ledger({
                     >
                       {e.title}
                     </button>
-                    {e.receiptPath && STORAGE_UPLOADS ? (
+                    {e.hasReceipt ? (
                       <button
                         type="button"
                         aria-label={`View receipt for ${e.title}`}
@@ -141,6 +146,9 @@ export function Ledger({
                       >
                         <Icon name="photo" className="size-3.5" />
                       </button>
+                    ) : null}
+                    {!e.hasReceipt && getPendingReceipt(group.id, e.id) ? (
+                      <ReceiptRetry groupId={group.id} expenseId={e.id} title={e.title} />
                     ) : null}
                     <span className={`text-[.85rem] font-normal text-muted ${NARROW_SHOW}`}>
                       Paid by {payer}
@@ -201,6 +209,7 @@ export function Ledger({
 
       {viewing ? (
         <ReceiptViewer
+          groupId={group.id}
           expense={viewing}
           currency={currency}
           onClose={() => {
@@ -325,34 +334,62 @@ function Actions({
   return <div className="mt-2 flex flex-wrap items-center gap-[18px]">{content}</div>
 }
 
+/**
+ * One receipt photo, read when it is opened and never kept: a replaced photo can't show as the
+ * old one, at the cost of one Firestore read per opening (decision log 36).
+ */
 function ReceiptViewer({
+  groupId,
   expense,
   currency,
   onClose,
 }: {
+  groupId: string
   expense: Expense
   currency: CurrencyCode
   onClose: () => void
 }) {
-  const url = useStorageUrl(expense.receiptPath)
+  const receipt = useQuery({
+    queryKey: ['receipt', groupId, expense.id],
+    queryFn: () => loadReceipt(groupId, expense.id),
+    gcTime: 0,
+    staleTime: 0,
+    retry: 1,
+  })
+  const url = useBlobDataUrl(receipt.data?.blob)
+
   return (
     <Modal
       title="Receipt"
       description={`${expense.title} · ${formatMinor(expense.amountMinor, currency)}`}
       onClose={onClose}
     >
-      {url.isPending ? (
-        <p className="mt-4 text-muted">Loading the photo…</p>
-      ) : url.isError ? (
-        <p className="mt-4 text-red">
-          Couldn&apos;t load the photo. Check your connection and try again.
+      {receipt.isPending ? (
+        <p role="status" className="mt-4 text-muted">
+          Loading the photo…
         </p>
+      ) : receipt.isError ? (
+        <div className="mt-4">
+          <p className="text-red">
+            Couldn&apos;t load the photo. Check your connection and try again.
+          </p>
+          <Button className="mt-3" onClick={() => void receipt.refetch()}>
+            Try again
+          </Button>
+        </div>
       ) : (
-        <img
-          src={url.data}
-          alt={`Receipt photo for ${expense.title}`}
-          className="mx-auto mt-3.5 block max-h-[60vh] max-w-full border-[1.5px] border-solid border-ink"
-        />
+        <>
+          {url ? (
+            <img
+              src={url}
+              alt={`Receipt photo for ${expense.title}`}
+              className="mx-auto mt-3.5 block max-h-[62vh] max-w-full border-[1.5px] border-solid border-ink"
+            />
+          ) : null}
+          <p className="mt-2 text-[.88rem] text-muted">
+            Stored with this expense · {formatBytes(receipt.data.bytes)}
+          </p>
+        </>
       )}
       <div className="mt-6 flex justify-end">
         <Button onClick={onClose}>Close</Button>

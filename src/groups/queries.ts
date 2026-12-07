@@ -110,7 +110,7 @@ export function usePendingInvites(groupId: string, enabled: boolean) {
 }
 
 /**
- * A download URL for a Storage path the rules let me read (covers and receipts). Never asks when
+ * A download URL for a Storage path the rules let me read (covers). Never asks when
  * uploads are off (the live site), so callers fall back to the illustration.
  */
 export function useStorageUrl(path: string | null) {

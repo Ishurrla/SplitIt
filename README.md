@@ -11,9 +11,11 @@ The live site is the full app on free plans: sign up with email or Google, make 
 - **Firebase (Spark, free):** Authentication and Firestore, with `firestore.rules` and the indexes deployed by the Firebase CLI.
 - **Vercel (Hobby, free):** the frontend and the server logic. The server logic used to be Firebase callable functions, which need the paid Blaze plan; it now runs as one Vercel function at `/api/<name>` (decision log 34).
 
+**Receipt photos work on the live site.** They are stored in Firestore, not Cloud Storage (see [Receipts](#receipts)).
+
 Two things only exist in the local emulator version, and the site says so where they would be:
 
-- **Photo uploads** (receipts, group covers, profile photos), because Firebase Storage needs Blaze. Covers use the illustrations and avatars use your Google photo or an illustration.
+- **Cover and profile photo uploads**, because Firebase Storage needs Blaze. Covers use the illustrations and avatars use your Google photo or an illustration.
 - **The weekly reminder email**, which isn't built.
 
 To run everything locally, including uploads, see [Setup](#setup-from-a-clean-windows-machine). [DEMO.md](DEMO.md) walks through it, including trying to read a group you're not in, and `pnpm demo` runs the same steps one at a time for a screen recording.
@@ -26,6 +28,7 @@ To run everything locally, including uploads, see [Setup](#setup-from-a-clean-wi
 - [Data model](#data-model)
 - [How the security rules work](#how-the-security-rules-work)
 - [The API](#the-api)
+- [Receipts](#receipts)
 - [Settle-up](#settle-up)
 - [Realtime design](#realtime-design)
 - [The app, screen by screen](#the-app-screen-by-screen)
@@ -37,15 +40,16 @@ To run everything locally, including uploads, see [Setup](#setup-from-a-clean-wi
 
 ## What runs where
 
-| Part                                        | Live site                                                     | Local (emulators)                      | How it's checked                                                                                            |
-| ------------------------------------------- | ------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Frontend (React, Vite)                      | Vercel                                                        | `pnpm dev`                             | Vite dev server, which also serves the API at `/api` (against the emulators when `VITE_USE_EMULATORS=true`) |
-| API: the 14 server calls (`server/`)        | Vercel function `api/[name].ts`, region `fra1` (Frankfurt)    | inside `pnpm dev`, same origin         | `pnpm test:api` (114 tests)                                                                                 |
-| Authentication (email, Google)              | Firebase, Spark                                               | Auth emulator                          | every emulator suite                                                                                        |
-| Firestore and `firestore.rules`             | Firebase, Spark, `europe-west3` (Frankfurt)                   | Firestore emulator                     | `pnpm test:rules` (126 tests with Storage)                                                                  |
-| Composite index for `spendingByMonth`       | Deployed with the rules                                       | ignored: the emulator needs no indexes | **Only on the live site**: the dashboard chart loads                                                        |
-| Storage and `storage.rules` (photo uploads) | **Not deployed** (needs Blaze). Uploads hidden, never called. | Storage emulator                       | `pnpm test:rules`, `pnpm test:api` (Storage on and off)                                                     |
-| Weekly reminder email                       | Not built                                                     | Not built                              | n/a                                                                                                         |
+| Part                                                   | Live site                                                     | Local (emulators)                      | How it's checked                                                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Frontend (React, Vite)                                 | Vercel                                                        | `pnpm dev`                             | Vite dev server, which also serves the API at `/api` (against the emulators when `VITE_USE_EMULATORS=true`) |
+| API: the 14 server calls (`server/`)                   | Vercel function `api/[name].ts`, region `fra1` (Frankfurt)    | inside `pnpm dev`, same origin         | `pnpm test:api` (114 tests)                                                                                 |
+| Authentication (email, Google)                         | Firebase, Spark                                               | Auth emulator                          | every emulator suite                                                                                        |
+| Firestore and `firestore.rules`                        | Firebase, Spark, `europe-west3` (Frankfurt)                   | Firestore emulator                     | `pnpm test:rules` (141 tests with Storage)                                                                  |
+| Composite index for `spendingByMonth`                  | Deployed with the rules                                       | ignored: the emulator needs no indexes | **Only on the live site**: the dashboard chart loads                                                        |
+| Receipt photos (in Firestore)                          | Firestore, Spark                                              | Firestore emulator                     | `pnpm test:api` (receipts), `pnpm test:rules`                                                               |
+| Storage and `storage.rules` (cover and profile photos) | **Not deployed** (needs Blaze). Uploads hidden, never called. | Storage emulator                       | `pnpm test:rules`, `pnpm test:api` (Storage on and off)                                                     |
+| Weekly reminder email                                  | Not built                                                     | Not built                              | n/a                                                                                                         |
 
 Firestore and the Vercel function are in the same city, because each API call makes several Firestore round trips.
 
@@ -125,15 +129,15 @@ Vite reads `.env.local`, which git ignores. [.env.example](.env.example) lists e
 
 **Browser (public, `VITE_` prefix):** the Firebase web config. It ships to every browser by design and only identifies the project; Auth and the security rules protect the data.
 
-| Variable                       | Emulators                     | Live (Vercel)                                  |
-| ------------------------------ | ----------------------------- | ---------------------------------------------- |
-| `VITE_FIREBASE_PROJECT_ID`     | `demo-splitit`                | the real project id                            |
-| `VITE_FIREBASE_API_KEY`        | any value                     | from `firebase apps:sdkconfig web`             |
-| `VITE_FIREBASE_AUTH_DOMAIN`    | any value                     | `<project>.firebaseapp.com`                    |
-| `VITE_FIREBASE_APP_ID`         | any value                     | from `firebase apps:sdkconfig web`             |
-| `VITE_FIREBASE_STORAGE_BUCKET` | `demo-splitit.appspot.com`    | not set (no Storage)                           |
-| `VITE_USE_EMULATORS`           | `true`                        | not set                                        |
-| `VITE_STORAGE_UPLOADS`         | `true` to offer photo uploads | not set (uploads hidden, Storage never called) |
+| Variable                       | Emulators                                       | Live (Vercel)                                                                      |
+| ------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `VITE_FIREBASE_PROJECT_ID`     | `demo-splitit`                                  | the real project id                                                                |
+| `VITE_FIREBASE_API_KEY`        | any value                                       | from `firebase apps:sdkconfig web`                                                 |
+| `VITE_FIREBASE_AUTH_DOMAIN`    | any value                                       | `<project>.firebaseapp.com`                                                        |
+| `VITE_FIREBASE_APP_ID`         | any value                                       | from `firebase apps:sdkconfig web`                                                 |
+| `VITE_FIREBASE_STORAGE_BUCKET` | `demo-splitit.appspot.com`                      | not set (no Storage)                                                               |
+| `VITE_USE_EMULATORS`           | `true`                                          | not set                                                                            |
+| `VITE_STORAGE_UPLOADS`         | `true` to offer cover and profile photo uploads | not set (those uploads hidden, Storage never called). Receipts don't depend on it. |
 
 **Server only (no `VITE_` prefix, never sent to the browser):**
 
@@ -181,7 +185,7 @@ In short:
 | `groups/{gid}/activity/*`               | members                                     | never                                                                                                                                                                         |
 | `invites/{token}`                       | the group's owner (to list pending invites) | never. People holding a link call `invitePreview`, which returns only the group's name and the inviter's name.                                                                |
 | anything else                           | no                                          | no                                                                                                                                                                            |
-| Storage `receipts/{gid}/{eid}/*`        | members                                     | Members upload JPEG, PNG or WebP under 5 MB. Nobody deletes (the API does).                                                                                                   |
+| `groups/{gid}/receipts/{eid}`           | members                                     | never (`saveReceipt`, `deleteReceipt`, `deleteExpense`). The app reads one only when it is opened.                                                                            |
 | Storage `covers/{gid}/*`                | members                                     | the owner; images under 5 MB                                                                                                                                                  |
 | Storage `avatars/{uid}/*`               | anyone (so avatars load everywhere)         | only you; images under 5 MB                                                                                                                                                   |
 
@@ -204,7 +208,7 @@ The rules then just say `allow write: if false`, which is easy to read and to te
 pnpm test:rules
 ```
 
-This starts the Firestore and Storage emulators, runs 126 checks and prints a pass/fail table. Among other things, they check that:
+This starts the Firestore and Storage emulators, runs 141 checks and prints a pass/fail table. Among other things, they check that:
 
 - an outsider can't read or write anything in another group;
 - even an owner can't write members, balances or expenses directly;
@@ -222,7 +226,7 @@ The 14 calls that used to be callable Cloud Functions, now in [server/](server/)
 
 Both end in [server/http/handle.ts](server/http/handle.ts), which:
 
-- accepts POST with a JSON `{ data }` body of at most 32 KB;
+- accepts POST with a JSON `{ data }` body of at most 32 KB (400 KB for `saveReceipt`, which carries a photo; each handler declares its own limit);
 - verifies the `Authorization: Bearer <Firebase ID token>` header with firebase-admin, including that the token is for this project;
 - applies a per-person rate limit;
 - answers `{ result }`, or `{ error: { code, message } }` with the same codes and HTTP statuses the callables used. Other errors become `internal`, without details.
@@ -236,19 +240,44 @@ Each handler:
 - re-checks membership and ownership with the Admin SDK;
 - writes in a transaction, together with an activity entry.
 
-| Call                                            | Does                                                                                                                                                                                                                              |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createGroup`, `updateGroup`                    | New group with you as owner. Rename it or change the cover; an old uploaded cover is deleted (emulators only).                                                                                                                    |
-| `createInvite`, `invitePreview`, `acceptInvite` | A reusable link (7 days) or a personal invite for one email. The preview shows only the group name and inviter. Accepting adds you to the members and to `memberIds` together.                                                    |
-| `leaveGroup`, `removeMember`                    | Only with a zero balance. The last member to leave deletes the group.                                                                                                                                                             |
-| `saveExpense`, `deleteExpense`                  | Splits must add up to the amount exactly, in integer minor units. Only the person who added the expense can change it. Balances move by the difference. Expenses involving someone who has left are frozen.                       |
-| `recordPayment`                                 | Only the payer or receiver can record it. Inside the transaction, the amount is capped at the smaller of what the payer owes and what the receiver is owed, so two payments at the same moment can't overpay (tested with races). |
-| `settleUp`                                      | Works out the plan (see below). Reads only.                                                                                                                                                                                       |
-| `recomputeBalances`                             | Owner only. Rebuilds balances from every expense and payment, and corrects them if they differ.                                                                                                                                   |
-| `spendingByMonth`                               | Your share (`splits[you]`) of expenses per month, per currency, in your time zone. Needs the composite index (see above).                                                                                                         |
-| `updateProfile`                                 | Name and photo: updates `users/{uid}` and the copy on every `members` document, in batches. Deletes the old photo (emulators only).                                                                                               |
+| Call                                            | Does                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createGroup`, `updateGroup`                    | New group with you as owner. Rename it or change the cover; an old uploaded cover is deleted (emulators only).                                                                                                                                                               |
+| `createInvite`, `invitePreview`, `acceptInvite` | A reusable link (7 days) or a personal invite for one email. The preview shows only the group name and inviter. Accepting adds you to the members and to `memberIds` together.                                                                                               |
+| `leaveGroup`, `removeMember`                    | Only with a zero balance. The last member to leave deletes the group.                                                                                                                                                                                                        |
+| `saveExpense`, `deleteExpense`                  | Splits must add up to the amount exactly, in integer minor units. Only the person who added the expense can change it. Balances move by the difference. Expenses involving someone who has left are frozen. Deleting an expense deletes its receipt in the same transaction. |
+| `saveReceipt`, `deleteReceipt`                  | Attach, replace or remove an expense's receipt photo (see [Receipts](#receipts)). Same rules as editing the expense: only the person who added it, and not once someone in it has left.                                                                                      |
+| `recordPayment`                                 | Only the payer or receiver can record it. Inside the transaction, the amount is capped at the smaller of what the payer owes and what the receiver is owed, so two payments at the same moment can't overpay (tested with races).                                            |
+| `settleUp`                                      | Works out the plan (see below). Reads only.                                                                                                                                                                                                                                  |
+| `recomputeBalances`                             | Owner only. Rebuilds balances from every expense and payment, and corrects them if they differ.                                                                                                                                                                              |
+| `spendingByMonth`                               | Your share (`splits[you]`) of expenses per month, per currency, in your time zone. Needs the composite index (see above).                                                                                                                                                    |
+| `updateProfile`                                 | Name and photo: updates `users/{uid}` and the copy on every `members` document, in batches. Deletes the old photo (emulators only).                                                                                                                                          |
 
-**Storage switch.** Storage is on only when `FIREBASE_STORAGE_EMULATOR_HOST` is set. On the live site a photo path is refused with `failed-precondition` and file clean-up is skipped, so no Storage call is ever made.
+**Storage switch.** Storage is on only when `FIREBASE_STORAGE_EMULATOR_HOST` is set. On the live site a cover or profile photo path is refused with `failed-precondition` and file clean-up is skipped, so no Storage call is ever made. Receipts don't use Storage.
+
+## Receipts
+
+**Where they live, and why not Storage.** Cloud Storage needs the paid Blaze plan, and this project stays on Spark, so a receipt photo is stored in Firestore, in its own document `groups/{gid}/receipts/{eid}` (the expense's id). The bytes are a Firestore Bytes field.
+
+**Kept off the ledger.** The photo is never on the expense, because the ledger listens live to the latest 500 expenses and every listener would download every photo. The expense carries only `hasReceipt` and `receiptBytes`. The app reads a receipt once, with `getDoc`, when someone opens it (the camera icon), and shows "Stored with this expense · N KB". The `data` field is exempt from indexing (`firestore.indexes.json`), since nothing ever queries it.
+
+**Who can do what.** Group members can read receipts (`firestore.rules`); nobody writes them directly. `saveReceipt` and `deleteReceipt` follow the same rules as editing the expense: a member, the person who added it, and not once someone in it has left. Every change is logged ("Ada added a receipt to Fuel and tolls").
+
+**Saving.** The browser shrinks the photo to a JPEG first: 1000 px at quality 0.72, then 800 px at 0.6, then 640 px at 0.5, until it is under about 250 KB. Then the expense is saved, then the photo. If the photo fails, the expense stays saved, the photo waits in memory, and the expense row offers "Try again" (lost on a page reload; the expense then simply has no receipt, and you can add one from Edit).
+
+**Privacy.** Re-encoding in the browser drops photo metadata such as GPS location. The server also strips every metadata segment (EXIF, XMP, ICC, comments) before storing, in case someone calls the API directly.
+
+**Limits.**
+
+| Limit                   | Value                                                             |
+| ----------------------- | ----------------------------------------------------------------- |
+| One receipt             | Real JPEG, at most 260,000 bytes (the app aims for under 250,000) |
+| Picked before shrinking | 15 MB                                                             |
+| Per expense             | 1 (replacing is allowed)                                          |
+| Per group               | 100                                                               |
+| Whole project           | 2,000                                                             |
+
+**The Spark quota trade-off.** Firestore's free tier stores 1 GiB. Past that it refuses **every** write in the project, expenses and payments too, not just receipts. About 4,000 full-size receipts would fill it, and the per-group cap doesn't stop many groups each filling up. So the whole project keeps at most 2,000 receipts (about 500 MB), counted in one document, `meta/usage`, which every receipt change reads and updates inside its own transaction. No client can read or write that document. The cost of the single counter: receipt saves across the whole project go through one document, which Firestore handles at about one write a second, plenty here. Each view also costs one read (50,000 a day free) and about 250 KB of the 10 GiB a month of free outgoing data. Receipt counts drop when a receipt, its expense or its group is deleted.
 
 ## Settle-up
 
@@ -306,11 +335,11 @@ Payments can be partial. They are pooled per person, so the limit is "what you o
 
 ## Tests
 
-| Command           | What it proves                                                                                                                                                                                                                                                                                                                                                                                  | Needs                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `pnpm test`       | Unit and component tests: money parsing, formatting and equal splits, balance arithmetic (with a 500-step random check), settle-up, chart scale, search, image checks. Components in jsdom: the route guard, the money input and the expense form's split totals.                                                                                                                               | nothing                                                 |
-| `pnpm test:rules` | 126 checks on `firestore.rules` and `storage.rules` (see above)                                                                                                                                                                                                                                                                                                                                 | Java (starts Firestore and Storage emulators)           |
-| `pnpm test:api`   | Every API call over HTTP, through the app's own API client with real Auth-emulator ID tokens: profile, groups, invites, membership, expenses (balances rebuilt from raw expenses after every change), payments (overpaying refused even when payments race), `spendingByMonth`, Storage switched off, and the HTTP layer (methods, body size, bad, expired or other-project tokens, rate limit) | Java (starts the Auth, Firestore and Storage emulators) |
+| Command           | What it proves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Needs                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `pnpm test`       | Unit and component tests: money parsing, formatting and equal splits, balance arithmetic (with a 500-step random check), settle-up, chart scale, search, image checks. Components in jsdom: the route guard, the money input and the expense form's split totals.                                                                                                                                                                                                                                                             | nothing                                                 |
+| `pnpm test:rules` | 141 checks on `firestore.rules` and `storage.rules` (see above)                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Java (starts Firestore and Storage emulators)           |
+| `pnpm test:api`   | Every API call over HTTP, through the app's own API client with real Auth-emulator ID tokens: profile, groups, invites, membership, expenses (balances rebuilt from raw expenses after every change), payments (overpaying refused even when payments race), `spendingByMonth`, receipts (refusals, JPEG checks, metadata stripping, caps, a race at the group cap, deletion with the expense and the group), Storage switched off, and the HTTP layer (methods, body size, bad, expired or other-project tokens, rate limit) | Java (starts the Auth, Firestore and Storage emulators) |
 
 The emulator suites start and stop their own emulators and print a pass/fail table. Stop `pnpm emulators` first, because the ports clash.
 
@@ -351,11 +380,12 @@ Everything stays on free plans.
 
 ## Known limitations
 
-- **No photo uploads on the live site.** Receipts, covers and profile photos need Firebase Storage, which needs Blaze. They work locally on the emulators.
+- **No cover or profile photo uploads on the live site.** They need Firebase Storage, which needs Blaze. They work locally on the emulators. (Receipt photos work everywhere; they are in Firestore.)
+- **Receipts are small and capped.** About 250 KB each, 100 per group and 2,000 in the whole project, so photos can never fill the free 1 GiB and stop the money data being saved (see [Receipts](#receipts)).
 - **The `spendingByMonth` composite index is unconfirmed until the chart loads on the live site** (see [What runs where](#what-runs-where)).
 - **Abuse protection is light.** Each person gets a call limit per minute, but every Vercel instance counts separately. The real backstop is Spark's daily free quota: someone hammering the API could use up the day's free Firestore writes, after which writes fail until the quota resets. Spark never bills, so the risk is downtime, not cost.
 - **Expenses involving someone who left are frozen.** You can only leave with a zero balance, but your name stays on old expenses. Editing or deleting one would give you a balance after you'd gone, with no way to settle it, so both are refused, and the ledger says why. To change one, that person has to rejoin first.
-- **A receipt can be left behind in Storage (emulators).** The photo is uploaded before the expense is saved, and the save checks that it exists. If the upload works but the save fails, the photo stays with nothing pointing to it. Clients can't delete receipts, so cleaning these up would need a scheduled job. Replacing or removing a receipt through the app does delete the old file.
+- **A receipt that failed to upload is only kept until the page reloads.** The expense is always saved first; the photo waits in memory for "Try again". After a reload, add it again from Edit.
 - **Payments are pooled per person.** "What Bayo owes Ada" isn't stored. The limit for a payment is the smaller of what the payer owes and what the receiver is owed overall.
 - **Settle-up is greedy**, not guaranteed minimal (see above).
 - **No email is sent.** You send invite links yourself. The weekly reminder setting is saved, but nothing sends the email yet: that needs a scheduled job and an email service that works without a verified domain.

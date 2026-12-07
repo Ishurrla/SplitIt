@@ -1,7 +1,5 @@
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { expenseTitle } from '../../server/shared/schemas'
-import { ACCEPT_ATTR, imageProblem } from '../lib/images'
-import { UPLOADS_NOTE } from '../lib/uploads'
 import {
   CURRENCIES,
   formatMinor,
@@ -14,6 +12,7 @@ import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Field, labelClass, selectClass } from '../ui/Field'
 import { MoneyInput } from './MoneyInput'
+import { ReceiptBox, type ReceiptValue } from './ReceiptBox'
 
 export interface FormMember {
   uid: string
@@ -23,7 +22,7 @@ export interface FormMember {
 }
 
 /** What to do with the receipt photo when saving. */
-export type ReceiptChoice = { kind: 'keep' } | { kind: 'none' } | { kind: 'new'; file: File }
+export type ReceiptChoice = ReceiptValue
 
 export interface ExpenseFormValues {
   title: string
@@ -38,15 +37,13 @@ interface ExpenseFormProps {
   /** Current members, in the order they joined: equal splits give odd units to the first ones. */
   members: readonly FormMember[]
   me: string
-  /** Offer a receipt photo. Off where uploads aren't available (src/lib/uploads.ts). */
-  receipts?: boolean
-  /** When editing: the saved expense, and a URL for its receipt photo if it has one. */
+  /** When editing: the saved expense, and its receipt photo's size if it has one. */
   initial?: {
     title: string
     amountMinor: number
     paidBy: string
     splits: Record<string, number>
-    receiptUrl: string | null
+    receiptBytes: number | null
   }
   submitLabel: string
   busy?: boolean
@@ -57,8 +54,6 @@ interface ExpenseFormProps {
 }
 
 type Mode = 'equal' | 'custom'
-type Receipt =
-  { kind: 'keep'; url: string } | { kind: 'none' } | { kind: 'new'; file: File; url: string }
 
 function isEqualSplit(
   amountMinor: number,
@@ -80,7 +75,6 @@ export function ExpenseForm({
   currency,
   members,
   me,
-  receipts = false,
   initial,
   submitLabel,
   busy = false,
@@ -90,8 +84,6 @@ export function ExpenseForm({
 }: ExpenseFormProps) {
   const paidById = useId()
   const splitLabelId = useId()
-  const receiptLabelId = useId()
-  const fileInput = useRef<HTMLInputElement>(null)
   const order = members.map((m) => m.uid)
   const { minorName } = CURRENCIES[currency]
 
@@ -113,21 +105,14 @@ export function ExpenseForm({
         )
       : {},
   )
-  const [receipt, setReceipt] = useState<Receipt>(
-    initial?.receiptUrl ? { kind: 'keep', url: initial.receiptUrl } : { kind: 'none' },
+  const savedReceiptBytes = initial?.receiptBytes ?? null
+  const [receipt, setReceipt] = useState<ReceiptValue>(
+    savedReceiptBytes === null ? { kind: 'none' } : { kind: 'keep' },
   )
+  const [shrinking, setShrinking] = useState(false)
   const [titleError, setTitleError] = useState<string | null>(null)
   const [amountError, setAmountError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
-  const [receiptError, setReceiptError] = useState<string | null>(null)
-
-  // Free a picked photo's preview when it is replaced or the form closes.
-  useEffect(() => {
-    if (receipt.kind !== 'new') return
-    return () => {
-      URL.revokeObjectURL(receipt.url)
-    }
-  }, [receipt])
 
   // ---- what the numbers currently mean ----
   const amount = parseAmount(amountText, currency)
@@ -172,15 +157,9 @@ export function ExpenseForm({
     setMode(next)
   }
 
-  function onPickReceipt(file: File | undefined) {
-    if (!file) return
-    const problem = imageProblem(file)
-    setReceiptError(problem)
-    if (!problem) setReceipt({ kind: 'new', file, url: URL.createObjectURL(file) })
-  }
-
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (shrinking) return
     const t = expenseTitle.safeParse(title)
     setTitleError(t.success ? null : (t.error.issues[0]?.message ?? 'Give it a title.'))
     setAmountError(amount.ok ? null : amount.message)
@@ -221,8 +200,7 @@ export function ExpenseForm({
       amountMinor,
       paidBy,
       splits,
-      receipt:
-        receipt.kind === 'new' ? { kind: 'new', file: receipt.file } : { kind: receipt.kind },
+      receipt,
     })
   }
 
@@ -365,62 +343,12 @@ export function ExpenseForm({
             : 'Untick anyone who was not part of it.'}
       </p>
 
-      <div className="mt-[22px] flex items-baseline justify-between border-b-[1.5px] border-solid border-ink pb-1">
-        <span
-          id={receiptLabelId}
-          className="text-[.82rem] font-semibold tracking-[.02em] text-muted"
-        >
-          Receipt photo (optional)
-        </span>
-      </div>
-      {receipts ? null : <p className="mt-2.5 text-[.88rem] text-muted">{UPLOADS_NOTE}</p>}
-      <div
-        aria-labelledby={receiptLabelId}
-        hidden={!receipts}
-        className="mt-2.5 flex items-center gap-4"
-      >
-        {receipt.kind === 'none' ? (
-          <div>
-            <Button
-              onClick={() => {
-                fileInput.current?.click()
-              }}
-            >
-              Choose a photo
-            </Button>
-            <p className="mt-2 text-[.88rem] text-muted">
-              Stored privately. Only group members can open it.
-            </p>
-          </div>
-        ) : (
-          <>
-            <img
-              src={receipt.url}
-              alt="Receipt preview"
-              className="size-[72px] rounded-tick border-[1.5px] border-solid border-ink object-cover"
-            />
-            <Button
-              variant="link"
-              onClick={() => {
-                setReceipt({ kind: 'none' })
-              }}
-            >
-              Remove photo
-            </Button>
-          </>
-        )}
-        <input
-          ref={fileInput}
-          type="file"
-          accept={ACCEPT_ATTR}
-          hidden
-          onChange={(e) => {
-            onPickReceipt(e.target.files?.[0])
-            e.target.value = ''
-          }}
-        />
-      </div>
-      {receiptError ? <p className="mt-2 text-[.9rem] text-red">{receiptError}</p> : null}
+      <ReceiptBox
+        value={receipt}
+        onChange={setReceipt}
+        savedBytes={savedReceiptBytes}
+        onBusyChange={setShrinking}
+      />
 
       <p role="alert" className="mt-2.5 min-h-[1.4em] text-[.9rem] text-red">
         {formError ?? serverError}
@@ -429,7 +357,7 @@ export function ExpenseForm({
         <Button variant="link" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy || shrinking}>
           {busy ? 'Saving…' : submitLabel}
         </Button>
       </div>

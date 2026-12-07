@@ -11,11 +11,22 @@ export interface ApiRequest {
   data: unknown
 }
 
-export type Handler<R = unknown> = (request: ApiRequest) => Promise<R>
+export interface HandlerOptions {
+  /**
+   * The largest request body this handler accepts, in bytes. Most calls are small and keep the
+   * default (MAX_BODY_BYTES in server/http/handle.ts); only the receipt upload needs more.
+   */
+  maxBodyBytes?: number
+}
+
+export type Handler<R = unknown> = ((request: ApiRequest) => Promise<R>) & HandlerOptions
 
 /** Marks a function as an API handler (server/handlers/index.ts lists them all). */
-export function defineHandler<R>(fn: Handler<R>): Handler<R> {
-  return fn
+export function defineHandler<R>(
+  fn: (request: ApiRequest) => Promise<R>,
+  options: HandlerOptions = {},
+): Handler<R> {
+  return Object.assign(fn, options)
 }
 
 /** The caller's uid, or an `unauthenticated` error. Every handler starts with this. */

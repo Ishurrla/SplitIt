@@ -68,7 +68,7 @@ export const removeMemberInput = z.strictObject({ groupId: id, uid: id })
 
 // ---------- expenses ----------
 
-/** A Firestore auto-id: the client makes one up front so a receipt can be uploaded before saving. */
+/** A Firestore auto-id. The client makes one up front, so a new expense has its id before saving. */
 export const expenseId = z
   .string()
   .regex(/^[A-Za-z0-9]{20}$/, 'That expense id is not one SplitIt made.')
@@ -97,8 +97,6 @@ export const saveExpenseInput = z
     paidBy: id,
     /** uid -> share in minor units. Everyone listed owes a share above zero. */
     splits: z.record(id, amountMinor),
-    /** receipts/{groupId}/{expenseId}/{file}, or null for no receipt. */
-    receiptPath: z.string().max(300).nullable(),
   })
   .superRefine((d, ctx) => {
     const people = Object.keys(d.splits).length
@@ -132,6 +130,34 @@ export const saveExpenseInput = z
   })
 
 export const deleteExpenseInput = z.strictObject({ groupId: id, expenseId })
+
+// ---------- receipts (decision log 36) ----------
+
+/** The browser shrinks a photo until it is under this many bytes (src/lib/images.ts). */
+export const RECEIPT_TARGET_BYTES = 250_000
+/** The most the server stores for one receipt, after decoding. */
+export const RECEIPT_MAX_BYTES = 260_000
+/** Receipts one group can keep. */
+export const RECEIPTS_PER_GROUP = 100
+/** Receipts the whole project can keep, so photos never fill Spark's 1 GiB (README). */
+export const RECEIPTS_PER_PROJECT = 2_000
+/** base64 needs 4 characters for every 3 bytes. */
+const RECEIPT_MAX_BASE64 = Math.ceil(RECEIPT_MAX_BYTES / 3) * 4
+
+export const saveReceiptInput = z.strictObject({
+  groupId: id,
+  expenseId,
+  /** The JPEG, base64-encoded (JSON can't carry raw bytes). */
+  dataBase64: z
+    .string()
+    .min(4, 'Add a photo.')
+    .max(RECEIPT_MAX_BASE64, 'That photo is too large. Make it smaller, then try again.')
+    .regex(
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/,
+      'That is not a photo.',
+    ),
+})
+export const deleteReceiptInput = z.strictObject({ groupId: id, expenseId })
 
 // ---------- payments ----------
 
@@ -168,6 +194,7 @@ export type UpdateGroupInput = z.input<typeof updateGroupInput>
 export type CreateInviteInput = z.input<typeof createInviteInput>
 export type SaveExpenseInput = z.input<typeof saveExpenseInput>
 export type RecordPaymentInput = z.input<typeof recordPaymentInput>
+export type SaveReceiptInput = z.input<typeof saveReceiptInput>
 
 // ---------- results ----------
 
@@ -193,6 +220,13 @@ export interface AcceptInviteResult {
   groupId: string
   alreadyMember: boolean
 }
+export interface SaveReceiptResult {
+  /** Size stored, after the metadata was removed. */
+  bytes: number
+  /** True when it replaced the expense's previous receipt. */
+  replaced: boolean
+}
+
 export interface SaveExpenseResult {
   expenseId: string
   created: boolean

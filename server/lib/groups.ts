@@ -20,6 +20,11 @@ export interface GroupDoc {
   pastMembers: Record<string, { displayName: string }>
   /** How many expenses the group has; kept by saveExpense and deleteExpense. */
   expenseCount: number
+  /**
+   * How many receipts the group has; kept by saveReceipt, deleteReceipt and deleteExpense.
+   * Missing on groups made before receipts moved to Firestore, which counts as 0.
+   */
+  receiptCount?: number
   createdAt: FieldValue
 }
 
@@ -41,6 +46,8 @@ export type ActivityKind =
   | 'expense.added'
   | 'expense.edited'
   | 'expense.deleted'
+  | 'receipt.added'
+  | 'receipt.removed'
   | 'payment.recorded'
   | 'balances.recomputed'
 

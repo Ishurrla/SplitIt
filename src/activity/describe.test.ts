@@ -18,6 +18,15 @@ describe('describeActivity', () => {
     )
   })
 
+  it('describes receipt photos being added and removed', () => {
+    expect(say('receipt.added', 'ada', { title: 'Fuel and tolls' })).toBe(
+      'Ada added a receipt to Fuel and tolls',
+    )
+    expect(say('receipt.removed', 'me', { title: 'Fuel and tolls' })).toBe(
+      'You removed the receipt from Fuel and tolls',
+    )
+  })
+
   it('describes payments by who paid whom, whoever recorded them', () => {
     expect(say('payment.recorded', 'ada', { from: 'bayo', to: 'ada', amountMinor: 1_000 })).toBe(
       'Bayo paid Ada ₦10',
@@ -49,6 +58,8 @@ describe('describeActivity', () => {
 describe('activityCategory', () => {
   it('sorts kinds into the filter tabs', () => {
     expect(activityCategory('expense.deleted')).toBe('expenses')
+    expect(activityCategory('receipt.added')).toBe('expenses')
+    expect(activityCategory('receipt.removed')).toBe('expenses')
     expect(activityCategory('payment.recorded')).toBe('payments')
     expect(activityCategory('member.joined')).toBe('groups')
     expect(activityCategory('balances.recomputed')).toBe('groups')

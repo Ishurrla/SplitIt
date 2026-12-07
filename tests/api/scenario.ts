@@ -38,7 +38,6 @@ export function save(
     amountMinor: number
     paidBy: string
     splits: Splits
-    receiptPath?: string | null
   },
 ) {
   return c.call('saveExpense', {
@@ -48,7 +47,6 @@ export function save(
     amountMinor: e.amountMinor,
     paidBy: e.paidBy,
     splits: e.splits,
-    receiptPath: e.receiptPath ?? null,
   }) as Promise<{ expenseId: string; created: boolean }>
 }
 

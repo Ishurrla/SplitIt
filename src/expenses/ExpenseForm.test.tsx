@@ -165,7 +165,7 @@ describe('<ExpenseForm> checks and editing', () => {
         amountMinor: 7_777,
         paidBy: 'bayo',
         splits: { ada: 5_000, chi: 2_777 },
-        receiptUrl: null,
+        receiptBytes: null,
       },
     })
     expect(
@@ -186,7 +186,7 @@ describe('<ExpenseForm> checks and editing', () => {
         amountMinor: 10_000,
         paidBy: 'ada',
         splits: { ada: 3_334, bayo: 3_333, chi: 3_333 },
-        receiptUrl: null,
+        receiptBytes: null,
       },
     })
     expect(screen.getByRole('button', { name: 'Equally' }).getAttribute('aria-pressed')).toBe(

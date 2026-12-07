@@ -13,7 +13,7 @@ export type ActivityFilter = 'all' | 'expenses' | 'payments' | 'groups'
 
 /** Which filter tab an entry belongs to. */
 export function activityCategory(kind: string): Exclude<ActivityFilter, 'all'> {
-  if (kind.startsWith('expense.')) return 'expenses'
+  if (kind.startsWith('expense.') || kind.startsWith('receipt.')) return 'expenses'
   if (kind.startsWith('payment.')) return 'payments'
   return 'groups'
 }

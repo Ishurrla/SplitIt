@@ -310,7 +310,6 @@ describe('recomputeBalances', () => {
         createdBy: a.uid,
         splits: { ghost: 100 },
         splitUserIds: ['ghost'],
-        receiptPath: null,
       }),
     )
     await expectCode(

@@ -116,6 +116,13 @@ service cloud.firestore {
         allow read: if isMember(gid);
         allow write: if false; // written by functions in the same transaction as the change
       }
+
+      // Receipt photos, one per expense, with the expense's id. Kept apart from the expense so
+      // the ledger's listener never downloads them; the app reads one only when it is opened.
+      match /receipts/{eid} {
+        allow read: if isMember(gid);
+        allow write: if false; // saveReceipt, deleteReceipt, deleteExpense, leaveGroup
+      }
     }
 
     // ---------- invites/{token} ----------
